@@ -1,12 +1,16 @@
 # Radio App
 
-Version 0.01
+A web app for listening to live radio streams in the browser.
 
-A simple browser-based web app for listening to radio streams.
+## Current version: 0.01
 
-## Run
+The current prototype is a static HTML and CSS page with native browser audio controls and three SomaFM stations:
 
-Open `index.html` directly in a browser, or serve the project locally:
+- Groove Salad
+- Drone Zone
+- DEF CON
+
+Run the prototype by opening `index.html` in a browser, or serve it locally:
 
 ```sh
 python3 -m http.server 8000
@@ -14,10 +18,12 @@ python3 -m http.server 8000
 
 Then visit `http://localhost:8000`.
 
-## Included stations
+## Planned stack: MERN
 
-- SomaFM Groove Salad
-- SomaFM Drone Zone
-- SomaFM DEF CON
+The next development phase will move the app to:
 
-This version uses responsive CSS and HTML's native `<audio>` controls. It has no build step or package dependencies.
+- **MongoDB** for storing station data
+- **Express.js** and **Node.js** for the backend API
+- **React.js** for the frontend
+
+The app will be developed with a maintainable structure, input validation, error handling, and tests for its main workflows and API operations.
