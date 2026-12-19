@@ -4,111 +4,11 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="theme-color" content="#101311">
+    <meta name="description" content="Listen to live radio and your own music in the browser.">
     <title>Radio App 0.02</title>
-    <link rel="stylesheet" href="styles.css">
-    <script src="app.js" defer></script>
   </head>
   <body>
-    <main class="player">
-      <header class="page-header">
-        <div class="hero">
-          <p class="eyebrow">Radio App <span>·</span> Version 0.02</p>
-          <h1>Find your frequency.</h1>
-          <p class="intro">Live radio and your own music, all in one listening queue.</p>
-        </div>
-        <aside class="listening-clock" aria-label="Total listening time this session">
-          <span class="clock-label">Listening time</span>
-          <strong id="listening-time">00:00:00</strong>
-          <span class="clock-caption">this session</span>
-        </aside>
-      </header>
-
-      <section class="station-section" aria-labelledby="stations-heading">
-        <div class="section-heading">
-          <div>
-            <p class="section-kicker">Live radio</p>
-            <h2 id="stations-heading">Choose a station</h2>
-          </div>
-          <p class="section-note">Add a station to your queue, then press play.</p>
-        </div>
-
-        <div class="stations">
-          <article class="station-card">
-            <div class="station-top">
-              <span class="station-number">01</span>
-              <span class="stream-label"><span class="stream-dot"></span>Live stream</span>
-            </div>
-            <h3>Groove Salad</h3>
-            <p class="station-description">SomaFM <span>·</span> Ambient and downtempo</p>
-            <button class="add-station" type="button" data-station-id="groove-salad">Add to queue <span aria-hidden="true">+</span></button>
-          </article>
-
-          <article class="station-card">
-            <div class="station-top">
-              <span class="station-number">02</span>
-              <span class="stream-label"><span class="stream-dot"></span>Live stream</span>
-            </div>
-            <h3>Drone Zone</h3>
-            <p class="station-description">SomaFM <span>·</span> Atmospheric textures</p>
-            <button class="add-station" type="button" data-station-id="drone-zone">Add to queue <span aria-hidden="true">+</span></button>
-          </article>
-
-          <article class="station-card">
-            <div class="station-top">
-              <span class="station-number">03</span>
-              <span class="stream-label"><span class="stream-dot"></span>Live stream</span>
-            </div>
-            <h3>DEF CON</h3>
-            <p class="station-description">SomaFM <span>·</span> Electronic underground</p>
-            <button class="add-station" type="button" data-station-id="def-con">Add to queue <span aria-hidden="true">+</span></button>
-          </article>
-        </div>
-      </section>
-
-      <div class="library-queue">
-        <section class="music-panel" aria-labelledby="music-heading">
-          <div class="section-heading compact-heading">
-            <div>
-              <p class="section-kicker">Your library</p>
-              <h2 id="music-heading">Add your music</h2>
-            </div>
-          </div>
-          <p class="panel-copy">Choose MP3, OGG, or FLAC files from this device. They stay in this browser.</p>
-          <label class="upload-button" for="audio-files">Choose audio files <span aria-hidden="true">+</span></label>
-          <input id="audio-files" type="file" accept=".mp3,.ogg,.flac,audio/mpeg,audio/ogg,audio/flac" multiple hidden>
-          <p class="format-note">FLAC playback depends on your browser.</p>
-        </section>
-
-        <section class="queue-panel" aria-labelledby="queue-heading">
-          <div class="section-heading compact-heading">
-            <div>
-              <p class="section-kicker">Up next</p>
-              <h2 id="queue-heading">Your queue</h2>
-            </div>
-            <span id="queue-count" class="queue-count">0 items</span>
-          </div>
-          <ol id="queue-list" class="queue-list"></ol>
-          <p id="queue-empty" class="empty-state">Your queue is empty. Add a station or some music to get started.</p>
-        </section>
-      </div>
-
-      <section class="player-panel" aria-label="Audio player">
-        <div class="now-playing">
-          <span class="section-kicker">Now playing</span>
-          <strong id="current-title">Nothing playing</strong>
-          <span id="current-subtitle" class="current-subtitle">Choose something from your queue.</span>
-        </div>
-        <div class="player-controls">
-          <button id="previous-button" class="transport-button" type="button" aria-label="Play previous queue item" title="Previous">|&lt;</button>
-          <audio id="audio-player" controls preload="none" aria-label="Audio playback">
-            Your browser does not support HTML audio.
-          </audio>
-          <button id="next-button" class="transport-button" type="button" aria-label="Play next queue item" title="Next">&gt;|</button>
-        </div>
-      </section>
-
-      <p id="status-message" class="status-message" role="status" aria-live="polite">Ready when you are.</p>
-      <footer>Radio streams are provided by SomaFM. Your music files remain in this browser.</footer>
-    </main>
+    <div id="root"></div>
+    <script type="module" src="/src/main.jsx"></script>
   </body>
 </html>

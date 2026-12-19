@@ -1,0 +1,796 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+
+const queueStorageKey = "radio-app-queue";
+const listeningStorageKey = "radio-app-listening-ms";
+const trackDatabaseName = "radio-app-audio";
+const trackStoreName = "tracks";
+const supportedExtensions = new Set(["mp3", "ogg", "flac"]);
+
+let trackDatabasePromise;
+
+async function requestJson(path, options) {
+  const response = await fetch(path, options);
+  let payload;
+  try {
+    payload = await response.json();
+  } catch {
+    throw new Error(`The server returned an invalid response (${response.status}).`);
+  }
+  if (!response.ok) {
+    throw new Error(payload.error || `Request failed (${response.status}).`);
+  }
+  return payload;
+}
+
+function makeId() {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return crypto.randomUUID();
+  }
+  return `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+}
+
+function formatDuration(seconds) {
+  const totalSeconds = Math.max(0, Math.floor(seconds || 0));
+  const hours = Math.floor(totalSeconds / 3600);
+  const minutes = Math.floor((totalSeconds % 3600) / 60);
+  const remainder = totalSeconds % 60;
+  return [hours, minutes, remainder]
+    .map((value) => String(value).padStart(2, "0"))
+    .join(":");
+}
+
+function readListeningTime() {
+  try {
+    const stored = Number(sessionStorage.getItem(listeningStorageKey) || 0);
+    return Number.isFinite(stored) && stored >= 0 ? stored : 0;
+  } catch {
+    return 0;
+  }
+}
+
+function openTrackDatabase() {
+  if (!("indexedDB" in window)) {
+    return Promise.reject(new Error("This browser does not support local audio storage."));
+  }
+  if (!trackDatabasePromise) {
+    trackDatabasePromise = new Promise((resolve, reject) => {
+      const request = indexedDB.open(trackDatabaseName, 1);
+      request.onupgradeneeded = () => {
+        if (!request.result.objectStoreNames.contains(trackStoreName)) {
+          request.result.createObjectStore(trackStoreName, { keyPath: "id" });
+        }
+      };
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => {
+        trackDatabasePromise = null;
+        reject(request.error || new Error("Could not open local audio storage."));
+      };
+      request.onblocked = () => {
+        trackDatabasePromise = null;
+        reject(new Error("Local audio storage is busy in another tab."));
+      };
+    });
+  }
+  return trackDatabasePromise;
+}
+
+async function saveTrack(trackId, file) {
+  const database = await openTrackDatabase();
+  return new Promise((resolve, reject) => {
+    const transaction = database.transaction(trackStoreName, "readwrite");
+    transaction.objectStore(trackStoreName).put({ id: trackId, title: file.name, blob: file });
+    transaction.oncomplete = resolve;
+    transaction.onerror = () => reject(transaction.error || new Error("Could not save this audio file."));
+    transaction.onabort = () => reject(transaction.error || new Error("Saving this audio file was interrupted."));
+  });
+}
+
+async function loadTrack(trackId) {
+  const database = await openTrackDatabase();
+  return new Promise((resolve, reject) => {
+    const request = database.transaction(trackStoreName, "readonly")
+      .objectStore(trackStoreName)
+      .get(trackId);
+    request.onsuccess = () => resolve(request.result || null);
+    request.onerror = () => reject(request.error || new Error("Could not read this audio file."));
+  });
+}
+
+async function deleteTrack(trackId) {
+  const database = await openTrackDatabase();
+  return new Promise((resolve, reject) => {
+    const transaction = database.transaction(trackStoreName, "readwrite");
+    transaction.objectStore(trackStoreName).delete(trackId);
+    transaction.oncomplete = resolve;
+    transaction.onerror = () => reject(transaction.error || new Error("Could not remove this audio file."));
+    transaction.onabort = () => reject(transaction.error || new Error("Removing this audio file was interrupted."));
+  });
+}
+
+function isValidQueueEntry(entry) {
+  if (!entry || typeof entry !== "object" || typeof entry.id !== "string") {
+    return false;
+  }
+  if (entry.type === "station") {
+    return typeof entry.stationId === "string";
+  }
+  return entry.type === "song" &&
+    typeof entry.trackId === "string" &&
+    typeof entry.title === "string";
+}
+
+function Navigation({ isStats }) {
+  return (
+    <header className="site-topline">
+      <a className="brand-link" href="/" aria-label="Radio App home">
+        Radio App <span>0.02</span>
+      </a>
+      <nav className="site-nav" aria-label="Main navigation">
+        <a href="/" aria-current={!isStats ? "page" : undefined}>Player</a>
+        <a href="/stats" aria-current={isStats ? "page" : undefined}>Stats</a>
+      </nav>
+    </header>
+  );
+}
+
+function App() {
+  const isStats = window.location.pathname.replace(/\/+$/, "") === "/stats";
+  return (
+    <main className="player">
+      <Navigation isStats={isStats} />
+      {isStats ? <StatsPage /> : <PlayerPage />}
+    </main>
+  );
+}
+
+function PlayerPage() {
+  const [stations, setStations] = useState([]);
+  const [queue, setQueue] = useState([]);
+  const [queueReady, setQueueReady] = useState(false);
+  const [currentEntryId, setCurrentEntryId] = useState(null);
+  const [listeningMs, setListeningMs] = useState(readListeningTime);
+  const [status, setStatus] = useState({ message: "Ready when you are.", error: false });
+  const [stationError, setStationError] = useState("");
+  const [isLoadingStations, setIsLoadingStations] = useState(true);
+  const audioRef = useRef(null);
+  const fileInputRef = useRef(null);
+  const currentEntryRef = useRef(null);
+  const currentEntryIdRef = useRef(null);
+  const activeObjectUrlRef = useRef(null);
+  const playRequestRef = useRef(0);
+  const listeningTotalRef = useRef(listeningMs);
+  const listeningSegmentStartRef = useRef(null);
+  const sessionRef = useRef(null);
+  const stationsById = useMemo(() => new Map(stations.map((station) => [station.id, station])), [stations]);
+
+  const showStatus = useCallback((message, error = false) => {
+    setStatus({ message, error });
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    requestJson("/api/stations")
+      .then((data) => {
+        if (active) setStations(data);
+      })
+      .catch((error) => {
+        if (active) setStationError(error.message);
+      })
+      .finally(() => {
+        if (active) setIsLoadingStations(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem(queueStorageKey) || "[]");
+      if (!Array.isArray(saved)) {
+        throw new Error("Saved queue is not a list.");
+      }
+      setQueue(saved.filter(isValidQueueEntry));
+    } catch {
+      showStatus("The saved queue could not be read. You can start a new one.", true);
+    }
+    setQueueReady(true);
+  }, [showStatus]);
+
+  useEffect(() => {
+    if (!queueReady) return;
+    try {
+      localStorage.setItem(queueStorageKey, JSON.stringify(queue));
+    } catch {
+      showStatus("Queue changes could not be saved in this browser.", true);
+    }
+  }, [queue, queueReady, showStatus]);
+
+  const elapsedForSession = useCallback((session) => {
+    return session.totalMs + (
+      session.segmentStartedAt === null ? 0 : performance.now() - session.segmentStartedAt
+    );
+  }, []);
+
+  const reportSession = useCallback(async (session, force = false) => {
+    const totalSeconds = Math.floor(elapsedForSession(session) / 1000);
+    if (!force && totalSeconds - session.lastAttemptedSeconds < 10) return;
+    if (session.pending) {
+      session.queuedSeconds = Math.max(session.queuedSeconds || 0, totalSeconds);
+      session.queuedForce = session.queuedForce || force;
+      return;
+    }
+
+    session.pending = true;
+    session.lastAttemptedSeconds = totalSeconds;
+    try {
+      await requestJson("/api/listening-sessions", {
+        method: "POST",
+        keepalive: force,
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          sessionId: session.id,
+          source: session.source,
+          stationId: session.stationId,
+          title: session.title,
+          totalSeconds,
+        }),
+      });
+      session.lastReportedSeconds = Math.max(session.lastReportedSeconds, totalSeconds);
+    } catch (error) {
+      showStatus(`Listening stats could not be saved: ${error.message}`, true);
+    } finally {
+      session.pending = false;
+      if (
+        session.queuedSeconds > session.lastReportedSeconds ||
+        session.queuedForce
+      ) {
+        session.queuedSeconds = 0;
+        session.queuedForce = false;
+        void reportSession(session, true);
+      }
+    }
+  }, [elapsedForSession, showStatus]);
+
+  const stopPlaybackSegment = useCallback((report = true) => {
+    const now = performance.now();
+    if (listeningSegmentStartRef.current !== null) {
+      listeningTotalRef.current += now - listeningSegmentStartRef.current;
+      listeningSegmentStartRef.current = null;
+      setListeningMs(listeningTotalRef.current);
+      try {
+        sessionStorage.setItem(listeningStorageKey, String(listeningTotalRef.current));
+      } catch {
+        showStatus("Listening time cannot be saved for this browser session.", true);
+      }
+    }
+    const session = sessionRef.current;
+    if (session?.segmentStartedAt !== null && session) {
+      session.totalMs += now - session.segmentStartedAt;
+      session.segmentStartedAt = null;
+    }
+    if (report && session) void reportSession(session, true);
+  }, [reportSession, showStatus]);
+
+  const finishPlaybackSession = useCallback(() => {
+    stopPlaybackSegment(false);
+    const session = sessionRef.current;
+    if (session) {
+      void reportSession(session, true);
+      sessionRef.current = null;
+    }
+  }, [reportSession, stopPlaybackSegment]);
+
+  const releaseAudioSource = useCallback(() => {
+    const audio = audioRef.current;
+    if (!audio) return;
+    audio.pause();
+    audio.removeAttribute("src");
+    audio.load();
+    if (activeObjectUrlRef.current) {
+      URL.revokeObjectURL(activeObjectUrlRef.current);
+      activeObjectUrlRef.current = null;
+    }
+  }, []);
+
+  const getEntryTitle = useCallback((entry) => {
+    if (entry.type === "song") return entry.title;
+    return stationsById.get(entry.stationId)?.name || "Unavailable station";
+  }, [stationsById]);
+
+  const playEntry = useCallback(async (entry, autoplay = true) => {
+    const audio = audioRef.current;
+    const requestId = ++playRequestRef.current;
+    finishPlaybackSession();
+    releaseAudioSource();
+    currentEntryIdRef.current = entry.id;
+    currentEntryRef.current = entry;
+    setCurrentEntryId(entry.id);
+    showStatus(`Loading ${getEntryTitle(entry)}…`);
+
+    let source;
+    if (entry.type === "station") {
+      const station = stationsById.get(entry.stationId);
+      if (!station) {
+        showStatus("This station is not available from the server.", true);
+        return;
+      }
+      source = station.streamUrl;
+    } else {
+      try {
+        const savedTrack = await loadTrack(entry.trackId);
+        if (requestId !== playRequestRef.current) return;
+        if (!savedTrack || !(savedTrack.blob instanceof Blob)) {
+          showStatus(`${entry.title} is no longer available in this browser. Remove it and add the file again.`, true);
+          return;
+        }
+        source = URL.createObjectURL(savedTrack.blob);
+        activeObjectUrlRef.current = source;
+      } catch (error) {
+        if (requestId === playRequestRef.current) showStatus(error.message, true);
+        return;
+      }
+    }
+
+    if (requestId !== playRequestRef.current) return;
+    audio.src = source;
+    audio.load();
+    if (!autoplay) {
+      showStatus(`${getEntryTitle(entry)} is ready. Press play to resume.`);
+      return;
+    }
+    try {
+      await audio.play();
+    } catch {
+      if (requestId === playRequestRef.current) {
+        showStatus("Playback did not start. Press play in the audio controls to try again.", true);
+      }
+    }
+  }, [finishPlaybackSession, getEntryTitle, releaseAudioSource, showStatus, stationsById]);
+
+  const handlePlaying = useCallback(() => {
+    const entry = currentEntryRef.current;
+    if (!entry) return;
+    const now = performance.now();
+    if (listeningSegmentStartRef.current === null) {
+      listeningSegmentStartRef.current = now;
+      const session = sessionRef.current;
+      if (session?.entryId === entry.id) {
+        session.segmentStartedAt = now;
+      } else {
+        const station = entry.type === "station" ? stationsById.get(entry.stationId) : null;
+        const nextSession = {
+          id: makeId(),
+          entryId: entry.id,
+          source: entry.type === "station" ? "station" : "song",
+          stationId: station?.id,
+          title: getEntryTitle(entry),
+          totalMs: 0,
+          segmentStartedAt: now,
+          lastAttemptedSeconds: -10,
+          lastReportedSeconds: -1,
+          pending: false,
+          queuedSeconds: 0,
+          queuedForce: false,
+        };
+        sessionRef.current = nextSession;
+        void reportSession(nextSession, true);
+      }
+    }
+    showStatus(`Playing ${getEntryTitle(entry)}.`);
+  }, [getEntryTitle, reportSession, showStatus, stationsById]);
+
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      if (listeningSegmentStartRef.current !== null) {
+        const total = listeningTotalRef.current + performance.now() - listeningSegmentStartRef.current;
+        setListeningMs(total);
+      }
+      const session = sessionRef.current;
+      if (session?.segmentStartedAt !== null && session) {
+        void reportSession(session);
+      }
+    }, 1000);
+    const flush = () => {
+      stopPlaybackSegment(false);
+      if (sessionRef.current) void reportSession(sessionRef.current, true);
+    };
+    window.addEventListener("pagehide", flush);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener("pagehide", flush);
+      finishPlaybackSession();
+    };
+  }, [finishPlaybackSession, reportSession, stopPlaybackSegment]);
+
+  const addStation = (station) => {
+    const entry = { id: makeId(), type: "station", stationId: station.id };
+    setQueue((items) => [...items, entry]);
+    showStatus(`${station.name} added to your queue.`);
+  };
+
+  const addAudioFiles = async (files) => {
+    let added = 0;
+    let skipped = 0;
+    let failed = 0;
+    for (const file of files) {
+      const extension = file.name.split(".").pop().toLowerCase();
+      if (!supportedExtensions.has(extension)) {
+        skipped += 1;
+        continue;
+      }
+      const trackId = makeId();
+      try {
+        await saveTrack(trackId, file);
+        setQueue((items) => [...items, {
+          id: makeId(),
+          type: "song",
+          trackId,
+          title: file.name,
+        }]);
+        added += 1;
+      } catch (error) {
+        failed += 1;
+        showStatus(`Could not add ${file.name}: ${error.message}`, true);
+      }
+    }
+    if (added || skipped || failed) {
+      const summary = [
+        `${added} audio file${added === 1 ? "" : "s"} added`,
+        skipped ? `${skipped} unsupported skipped` : null,
+        failed ? `${failed} could not be saved` : null,
+      ].filter(Boolean).join("; ");
+      showStatus(`${summary}${skipped ? ". Choose MP3, OGG, or FLAC." : "."}`, skipped > 0 || failed > 0);
+    }
+  };
+
+  const moveEntry = (entryId, offset) => {
+    setQueue((items) => {
+      const index = items.findIndex((entry) => entry.id === entryId);
+      const target = index + offset;
+      if (index < 0 || target < 0 || target >= items.length) return items;
+      const next = [...items];
+      const [entry] = next.splice(index, 1);
+      next.splice(target, 0, entry);
+      return next;
+    });
+  };
+
+  const removeEntry = async (entry) => {
+    if (entry.id === currentEntryIdRef.current) {
+      ++playRequestRef.current;
+      finishPlaybackSession();
+      releaseAudioSource();
+      currentEntryIdRef.current = null;
+      currentEntryRef.current = null;
+      setCurrentEntryId(null);
+    }
+    setQueue((items) => items.filter((item) => item.id !== entry.id));
+    if (entry.type === "song") {
+      try {
+        await deleteTrack(entry.trackId);
+      } catch (error) {
+        showStatus(error.message, true);
+        return;
+      }
+    }
+    showStatus(`${getEntryTitle(entry)} removed from your queue.`);
+  };
+
+  const playAdjacent = (direction) => {
+    if (queue.length === 0) {
+      showStatus("Add a station or song to your queue first.");
+      return;
+    }
+    const index = queue.findIndex((entry) => entry.id === currentEntryIdRef.current);
+    const nextIndex = index === -1
+      ? (direction > 0 ? 0 : queue.length - 1)
+      : index + direction;
+    if (nextIndex < 0 || nextIndex >= queue.length) {
+      showStatus(direction > 0 ? "You are at the end of the queue." : "You are at the start of the queue.");
+      return;
+    }
+    void playEntry(queue[nextIndex]);
+  };
+
+  const handleEnded = () => {
+    finishPlaybackSession();
+    const index = queue.findIndex((entry) => entry.id === currentEntryIdRef.current);
+    const next = queue[index + 1];
+    if (next?.type === "song") {
+      void playEntry(next);
+    } else {
+      showStatus("Track finished. Use Next to continue through your queue.");
+    }
+  };
+
+  const currentEntry = queue.find((entry) => entry.id === currentEntryId);
+  const currentStation = currentEntry?.type === "station"
+    ? stationsById.get(currentEntry.stationId)
+    : null;
+
+  return (
+    <>
+      <header className="page-header">
+        <div className="hero">
+          <p className="eyebrow">MERN radio <span>·</span> v0.02</p>
+          <h1>Find your frequency.</h1>
+          <p className="intro">Live radio and your own music, together in one listening queue.</p>
+        </div>
+        <aside className="listening-clock" aria-label="Total listening time this session">
+          <span className="clock-label">Listening time</span>
+          <strong>{formatDuration(Math.floor(listeningMs / 1000))}</strong>
+          <span className="clock-caption">this session</span>
+        </aside>
+      </header>
+
+      <section className="station-section" aria-labelledby="stations-heading">
+        <div className="section-heading">
+          <div>
+            <p className="section-kicker">Live radio · MongoDB</p>
+            <h2 id="stations-heading">Choose a station</h2>
+          </div>
+          <p className="section-note">Add a station to your queue, then press play.</p>
+        </div>
+        {stationError && <p className="inline-error" role="alert">Could not load stations: {stationError}</p>}
+        {isLoadingStations ? (
+          <p className="empty-state">Loading stations…</p>
+        ) : (
+          <div className="stations">
+            {stations.map((station, index) => (
+              <article className="station-card" key={station.id}>
+                <div className="station-top">
+                  <span className="station-number">{String(index + 1).padStart(2, "0")}</span>
+                  <span className="stream-label"><span className="stream-dot" />Live stream</span>
+                </div>
+                <h3>{station.name}</h3>
+                <p className="station-description">{station.provider} <span>·</span> {station.genre}</p>
+                <button className="add-station" type="button" onClick={() => addStation(station)}>
+                  Add to queue <span aria-hidden="true">+</span>
+                </button>
+              </article>
+            ))}
+          </div>
+        )}
+      </section>
+
+      <div className="library-queue">
+        <section className="music-panel" aria-labelledby="music-heading">
+          <div className="section-heading compact-heading">
+            <div>
+              <p className="section-kicker">Your library</p>
+              <h2 id="music-heading">Add your music</h2>
+            </div>
+          </div>
+          <p className="panel-copy">Choose MP3, OGG, or FLAC files from this device. They stay in this browser.</p>
+          <button className="upload-button" type="button" onClick={() => fileInputRef.current?.click()}>
+            Choose audio files <span aria-hidden="true">+</span>
+          </button>
+          <input
+            ref={fileInputRef}
+            className="visually-hidden"
+            type="file"
+            accept=".mp3,.ogg,.flac,audio/mpeg,audio/ogg,audio/flac"
+            multiple
+            onChange={(event) => {
+              const files = Array.from(event.target.files || []);
+              event.target.value = "";
+              void addAudioFiles(files);
+            }}
+          />
+          <p className="format-note">FLAC playback depends on your browser.</p>
+        </section>
+
+        <section className="queue-panel" aria-labelledby="queue-heading">
+          <div className="section-heading compact-heading">
+            <div>
+              <p className="section-kicker">Up next</p>
+              <h2 id="queue-heading">Your queue</h2>
+            </div>
+            <span className="queue-count">{queue.length} {queue.length === 1 ? "item" : "items"}</span>
+          </div>
+          {queue.length === 0 ? (
+            <p className="empty-state">Your queue is empty. Add a station or some music to get started.</p>
+          ) : (
+            <ol className="queue-list">
+              {queue.map((entry, index) => (
+                <li
+                  className={`queue-item${entry.id === currentEntryId ? " queue-item-current" : ""}`}
+                  key={entry.id}
+                  aria-current={entry.id === currentEntryId ? "true" : undefined}
+                >
+                  <div className="queue-item-details">
+                    <span className="queue-number">{String(index + 1).padStart(2, "0")}</span>
+                    <div className="queue-item-text">
+                      <strong className="queue-item-title">{getEntryTitle(entry)}</strong>
+                      <span className="queue-item-subtitle">{entry.type === "station" ? "Live station" : "Local song"}</span>
+                    </div>
+                  </div>
+                  <div className="queue-actions">
+                    <button className="queue-action" type="button" onClick={() => void playEntry(entry)}>Play</button>
+                    <button className="queue-action" type="button" aria-label={`Move ${getEntryTitle(entry)} up`} disabled={index === 0} onClick={() => moveEntry(entry.id, -1)}>↑</button>
+                    <button className="queue-action" type="button" aria-label={`Move ${getEntryTitle(entry)} down`} disabled={index === queue.length - 1} onClick={() => moveEntry(entry.id, 1)}>↓</button>
+                    <button className="queue-action" type="button" aria-label={`Remove ${getEntryTitle(entry)}`} onClick={() => void removeEntry(entry)}>×</button>
+                  </div>
+                </li>
+              ))}
+            </ol>
+          )}
+        </section>
+      </div>
+
+      <section className="player-panel" aria-label="Audio player">
+        <div className="now-playing">
+          <span className="section-kicker">Now playing</span>
+          <strong>{currentEntry ? getEntryTitle(currentEntry) : "Nothing playing"}</strong>
+          <span className="current-subtitle">
+            {currentEntry?.type === "song" ? "Local audio" : currentStation ? `${currentStation.provider} · Live radio` : "Choose something from your queue."}
+          </span>
+        </div>
+        <div className="player-controls">
+          <button className="transport-button" type="button" aria-label="Play previous queue item" title="Previous" onClick={() => playAdjacent(-1)}>|&lt;</button>
+          <audio
+            ref={audioRef}
+            controls
+            preload="none"
+            aria-label="Audio playback"
+            onPlaying={handlePlaying}
+            onPause={() => stopPlaybackSegment(true)}
+            onWaiting={() => {
+              stopPlaybackSegment(true);
+              showStatus("Buffering audio…");
+            }}
+            onStalled={() => {
+              stopPlaybackSegment(true);
+              showStatus("The stream has stalled. Waiting for audio…", true);
+            }}
+            onEnded={handleEnded}
+            onError={(event) => {
+              stopPlaybackSegment(true);
+              if (event.currentTarget.error) {
+                showStatus("This audio could not be played. Check the stream or use a format supported by your browser.", true);
+              }
+            }}
+          >
+            Your browser does not support HTML audio.
+          </audio>
+          <button className="transport-button" type="button" aria-label="Play next queue item" title="Next" onClick={() => playAdjacent(1)}>&gt;|</button>
+        </div>
+      </section>
+
+      <p className={`status-message${status.error ? " status-error" : ""}`} role="status" aria-live="polite">{status.message}</p>
+      <footer>Stations and listening stats are served by the Radio API. Your local audio files are never uploaded.</footer>
+    </>
+  );
+}
+
+function StatsPage() {
+  const [stats, setStats] = useState(null);
+  const [error, setError] = useState("");
+  const [loading, setLoading] = useState(true);
+  const [refreshKey, setRefreshKey] = useState(0);
+
+  useEffect(() => {
+    let active = true;
+    setLoading(true);
+    requestJson("/api/stats")
+      .then((data) => {
+        if (active) {
+          setStats(data);
+          setError("");
+        }
+      })
+      .catch((requestError) => {
+        if (active) setError(requestError.message);
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [refreshKey]);
+
+  return (
+    <>
+      <header className="stats-header">
+        <div>
+          <p className="eyebrow">Radio App <span>·</span> Listening insights</p>
+          <h1>Your listening stats.</h1>
+          <p className="intro">Playback time from this Radio App database.</p>
+        </div>
+        <button className="refresh-button" type="button" onClick={() => setRefreshKey((key) => key + 1)}>Refresh stats</button>
+      </header>
+      {error && <p className="inline-error" role="alert">Could not load listening stats: {error}</p>}
+      {loading && !stats ? (
+        <p className="empty-state">Loading your stats…</p>
+      ) : stats ? (
+        <>
+          <section className="stats-overview" aria-label="Listening overview">
+            <article className="stat-card">
+              <span>Total listening time</span>
+              <strong>{formatDuration(stats.totalSeconds)}</strong>
+            </article>
+            <article className="stat-card">
+              <span>Listening sessions</span>
+              <strong>{stats.sessionCount}</strong>
+            </article>
+            <article className="stat-card">
+              <span>Radio stations played</span>
+              <strong>{stats.stations.length}</strong>
+            </article>
+          </section>
+
+          <div className="stats-columns">
+            <StatsList
+              title="Most played stations"
+              kicker="Radio"
+              entries={stats.stations}
+              renderTitle={(station) => station.name}
+            />
+            <StatsList
+              title="Most played songs"
+              kicker="Your music"
+              entries={stats.songs}
+              renderTitle={(song) => song.title}
+            />
+          </div>
+
+          <section className="stats-table-panel" aria-labelledby="recent-heading">
+            <div className="section-heading compact-heading">
+              <div>
+                <p className="section-kicker">Activity</p>
+                <h2 id="recent-heading">Recent listening</h2>
+              </div>
+            </div>
+            {stats.recentSessions.length === 0 ? (
+              <p className="empty-state">Your listening history will appear here.</p>
+            ) : (
+              <ol className="recent-list">
+                {stats.recentSessions.map((session, index) => (
+                  <li className="recent-item" key={`${session.updatedAt}-${index}`}>
+                    <div>
+                      <strong>{session.title}</strong>
+                      <span>{session.source === "station" ? session.stationName || "Radio station" : "Local song"}</span>
+                    </div>
+                    <time dateTime={session.updatedAt}>{new Date(session.updatedAt).toLocaleString()}</time>
+                    <span>{formatDuration(session.totalSeconds)}</span>
+                  </li>
+                ))}
+              </ol>
+            )}
+          </section>
+        </>
+      ) : null}
+      <footer>Stats are calculated from listening sessions saved by the backend.</footer>
+    </>
+  );
+}
+
+function StatsList({ title, kicker, entries, renderTitle }) {
+  return (
+    <section className="stats-list-panel">
+      <div className="section-heading compact-heading">
+        <div>
+          <p className="section-kicker">{kicker}</p>
+          <h2>{title}</h2>
+        </div>
+      </div>
+      {entries.length === 0 ? (
+        <p className="empty-state">Nothing recorded yet.</p>
+      ) : (
+        <ol className="stats-list">
+          {entries.map((entry, index) => (
+            <li className="stats-list-item" key={entry.id || entry.title}>
+              <span className="queue-number">{String(index + 1).padStart(2, "0")}</span>
+              <strong>{renderTitle(entry)}</strong>
+              <span>{formatDuration(entry.totalSeconds)}</span>
+            </li>
+          ))}
+        </ol>
+      )}
+    </section>
+  );
+}
+
+export default App;

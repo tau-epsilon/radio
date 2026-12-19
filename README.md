@@ -1,27 +1,33 @@
 # Radio App
 
-Version 0.02 — listen to live radio and your own audio files in the browser.
+Version 0.02 — listen to live radio and your own music in the browser.
 
-## Features
+## Stack
 
-- Stream SomaFM Groove Salad, Drone Zone, and DEF CON.
-- Build a mixed queue of radio stations and local songs; play, reorder, and remove items.
-- Automatically continue to the next queued song when a local track ends. Live stations continue until you choose another item.
-- Track listening time while audio is playing. The clock pauses during pauses and buffering and is kept for the current browser session.
-- Add MP3, OGG, and FLAC files. Files are stored in this browser using IndexedDB and are not uploaded. Browser support for FLAC varies.
+- **MongoDB** stores station information and listening statistics.
+- **Express.js** and **Node.js** provide the API.
+- **React** powers the player and `/stats` page.
 
 ## Run locally
 
-Open `index.html` in a browser, or start a local server:
+Requirements: Node.js 22.9+ and Docker with the Compose plugin, or a MongoDB instance.
 
 ```sh
-python3 -m http.server 8000
+npm install
+docker compose up -d mongo
+npm run dev
 ```
 
-Then visit `http://localhost:8000`.
+Open `http://localhost:5173`. The API is available through the Vite proxy at `/api`.
 
-The app has no build step or package dependencies. An internet connection is needed for the live radio streams.
+The backend seeds Groove Salad, Drone Zone, and DEF CON into MongoDB the first time it connects. To use another MongoDB instance, copy `.env.example` to `.env` and set `MONGODB_URI`.
 
-## Planned stack
+## Features
 
-The current app is a browser-only prototype. The planned MERN architecture is MongoDB for station and queue data, Express.js and Node.js for the API, and React.js for the frontend.
+- Browse and play radio stations loaded from MongoDB.
+- Queue, reorder, and remove radio stations and local songs.
+- Listen to MP3, OGG, and FLAC files stored locally in the browser; browser support for FLAC varies.
+- Track active listening time in the player and save listening sessions to MongoDB.
+- View total listening time, station and song breakdowns, and recent activity at [`/stats`](http://localhost:5173/stats).
+
+Local audio files are never uploaded. Radio streams require an internet connection.
