@@ -409,6 +409,32 @@ function PlayerPage() {
     showStatus(`${station.name} added to your queue.`);
   };
 
+  const addCustomStation = async (event) => {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const formData = new FormData(form);
+    const stationInput = {
+      name: formData.get("name"),
+      streamUrl: formData.get("streamUrl"),
+      provider: formData.get("provider"),
+      genre: formData.get("genre"),
+    };
+
+    try {
+      const station = await requestJson("/api/stations", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(stationInput),
+      });
+      setStations((items) => [...items, station]);
+      setQueue((items) => [...items, { id: makeId(), type: "station", stationId: station.id }]);
+      form.reset();
+      showStatus(`${station.name} saved and added to your queue.`);
+    } catch (error) {
+      showStatus(`Could not add station: ${error.message}`, true);
+    }
+  };
+
   const addAudioFiles = async (files) => {
     let added = 0;
     let skipped = 0;
@@ -552,6 +578,44 @@ function PlayerPage() {
             ))}
           </div>
         )}
+      </section>
+
+      <section className="custom-station-panel" aria-labelledby="custom-station-heading">
+        <div className="section-heading compact-heading">
+          <div>
+            <p className="section-kicker">Bring your own radio</p>
+            <h2 id="custom-station-heading">Add a custom station</h2>
+          </div>
+        </div>
+        <form className="custom-station-form" onSubmit={(event) => void addCustomStation(event)}>
+          <label>
+            Station name
+            <input name="name" type="text" minLength="2" maxLength="80" autoComplete="off" required />
+          </label>
+          <label>
+            HTTPS stream URL
+            <input
+              name="streamUrl"
+              type="url"
+              inputMode="url"
+              placeholder="https://radio.example/live.mp3"
+              autoComplete="url"
+              required
+            />
+          </label>
+          <label>
+            Provider <span>(optional)</span>
+            <input name="provider" type="text" maxLength="80" placeholder="Custom" />
+          </label>
+          <label>
+            Genre <span>(optional)</span>
+            <input name="genre" type="text" maxLength="80" placeholder="Your favorite sound" />
+          </label>
+          <button className="add-station custom-station-submit" type="submit">
+            Save and queue station <span aria-hidden="true">+</span>
+          </button>
+        </form>
+        <p className="custom-station-note">Only HTTPS stream URLs are accepted. Saved stations are shared by this app’s users.</p>
       </section>
 
       <div className="library-queue">

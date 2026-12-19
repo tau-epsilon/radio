@@ -25,6 +25,7 @@ The backend seeds Groove Salad, Drone Zone, and DEF CON into MongoDB the first t
 ## Features
 
 - Browse and play radio stations loaded from MongoDB.
+- Add custom HTTPS radio stations, saved in MongoDB and shared by users of this app.
 - Queue, reorder, and remove radio stations and local songs.
 - Listen to MP3, OGG, and FLAC files stored locally in the browser; browser support for FLAC varies.
 - Track active listening time in the player and save listening sessions to MongoDB.

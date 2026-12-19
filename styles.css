@@ -571,6 +571,81 @@ footer {
   }
 }
 
+.custom-station-panel {
+  margin: 0 0 1rem;
+  padding: 1.4rem;
+  border: 1px solid #30372e;
+  border-radius: 18px;
+  background: rgb(24 29 25 / 88%);
+}
+
+.custom-station-form {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.9rem;
+  margin-top: 1.2rem;
+}
+
+.custom-station-form label {
+  display: grid;
+  gap: 0.45rem;
+  color: #d3d9cd;
+  font-size: 0.76rem;
+  font-weight: 600;
+}
+
+.custom-station-form label span {
+  color: #899186;
+  font-size: 0.68rem;
+  font-weight: 400;
+}
+
+.custom-station-form input {
+  width: 100%;
+  min-width: 0;
+  min-height: 42px;
+  padding: 0.65rem 0.75rem;
+  border: 1px solid #394233;
+  border-radius: 9px;
+  background: #151a16;
+  color: #f4f3ec;
+  font: inherit;
+  font-size: 0.82rem;
+}
+
+.custom-station-form input::placeholder {
+  color: #778071;
+}
+
+.custom-station-form input:focus-visible {
+  border-color: #9aba6d;
+  outline: 2px solid #b6d681;
+  outline-offset: 2px;
+}
+
+.custom-station-submit {
+  grid-column: 1 / -1;
+  width: fit-content;
+  min-width: 220px;
+}
+
+.custom-station-note {
+  margin: 0.9rem 0 0;
+  color: #899186;
+  font-size: 0.72rem;
+  line-height: 1.5;
+}
+
+@media (max-width: 640px) {
+  .custom-station-form {
+    grid-template-columns: 1fr;
+  }
+
+  .custom-station-submit {
+    width: 100%;
+  }
+}
+
 @media (min-width: 641px) and (max-width: 850px) {
   .stations {
     grid-template-columns: repeat(2, minmax(0, 1fr));

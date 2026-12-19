@@ -27,6 +27,75 @@ app.get("/api/stations", asyncRoute(async (req, res) => {
   res.json(stations.map(({ _id, ...station }) => ({ ...station, id: _id.toString() })));
 }));
 
+app.post("/api/stations", asyncRoute(async (req, res) => {
+  const body = req.body && typeof req.body === "object" && !Array.isArray(req.body)
+    ? req.body
+    : {};
+  const { name, streamUrl } = body;
+  const provider = typeof body.provider === "string" && body.provider.trim()
+    ? body.provider.trim()
+    : "Custom";
+  const genre = typeof body.genre === "string" && body.genre.trim()
+    ? body.genre.trim()
+    : "Custom station";
+  const description = typeof body.description === "string" && body.description.trim()
+    ? body.description.trim()
+    : `${provider} live stream.`;
+
+  if (
+    (body.provider !== undefined && typeof body.provider !== "string") ||
+    (body.genre !== undefined && typeof body.genre !== "string") ||
+    (body.description !== undefined && typeof body.description !== "string") ||
+    typeof name !== "string" ||
+    name.trim().length < 2 ||
+    name.trim().length > 80 ||
+    typeof streamUrl !== "string" ||
+    streamUrl.trim().length > 2048 ||
+    provider.length > 80 ||
+    genre.length > 80 ||
+    description.length > 240
+  ) {
+    return res.status(400).json({ error: "Provide a station name, a stream URL, and valid station details." });
+  }
+
+  let parsedUrl;
+  try {
+    parsedUrl = new URL(streamUrl.trim());
+  } catch {
+    return res.status(400).json({ error: "Enter a valid HTTPS stream URL." });
+  }
+  if (parsedUrl.protocol !== "https:" || parsedUrl.username || parsedUrl.password) {
+    return res.status(400).json({ error: "Custom station streams must use HTTPS and cannot include credentials." });
+  }
+
+  const slug = name.trim()
+    .normalize("NFKD")
+    .replace(/\p{Diacritic}/gu, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-|-$/g, "")
+    .slice(0, 60) || "custom-station";
+
+  try {
+    const station = await Station.create({
+      name: name.trim(),
+      slug,
+      provider,
+      genre,
+      description,
+      streamUrl: parsedUrl.toString(),
+      sortOrder: await Station.countDocuments(),
+    });
+    const { _id, ...stationData } = station.toObject();
+    return res.status(201).json({ ...stationData, id: _id.toString() });
+  } catch (error) {
+    if (error.code === 11000) {
+      return res.status(409).json({ error: "A station with that name already exists. Choose a different name." });
+    }
+    throw error;
+  }
+}));
+
 app.post("/api/listening-sessions", asyncRoute(async (req, res) => {
   const { sessionId, source, stationId, title, totalSeconds } = req.body;
   if (
