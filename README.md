@@ -10,17 +10,30 @@ Version 0.02 — listen to live radio and your own music in the browser.
 
 ## Run locally
 
-Requirements: Node.js 22.9+ and Docker with the Compose plugin, or a MongoDB instance.
+Requirements: Node.js 22.9+ and Docker or Podman with Compose, or a MongoDB instance.
 
 ```sh
 npm install
-docker compose up -d mongo
+podman compose up -d mongo
 npm run dev
 ```
 
 Open `http://localhost:5173`. The API is available through the Vite proxy at `/api`.
 
 The backend seeds Groove Salad, Drone Zone, and DEF CON into MongoDB the first time it connects. To use another MongoDB instance, copy `.env.example` to `.env` and set `MONGODB_URI`.
+
+## Run the whole app with Podman
+
+Pull the production image and start the app and MongoDB:
+
+```sh
+podman compose pull
+podman compose up -d
+```
+
+Open `http://localhost:3001`. MongoDB data is stored in the `radio-mongodb-data` volume. Stop the services with `podman compose down`.
+
+The image is published to `ghcr.io/tau-epsilon/radio` when changes are pushed to `main` or a `v*` version tag is created. If the package is private, authenticate first with `podman login ghcr.io`.
 
 ## Features
 
