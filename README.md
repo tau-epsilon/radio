@@ -1,16 +1,18 @@
 # Radio App
 
-A web app for listening to live radio streams in the browser.
+Version 0.02 — listen to live radio and your own audio files in the browser.
 
-## Current version: 0.01
+## Features
 
-The current prototype is a static HTML and CSS page with native browser audio controls and three SomaFM stations:
+- Stream SomaFM Groove Salad, Drone Zone, and DEF CON.
+- Build a mixed queue of radio stations and local songs; play, reorder, and remove items.
+- Automatically continue to the next queued song when a local track ends. Live stations continue until you choose another item.
+- Track listening time while audio is playing. The clock pauses during pauses and buffering and is kept for the current browser session.
+- Add MP3, OGG, and FLAC files. Files are stored in this browser using IndexedDB and are not uploaded. Browser support for FLAC varies.
 
-- Groove Salad
-- Drone Zone
-- DEF CON
+## Run locally
 
-Run the prototype by opening `index.html` in a browser, or serve it locally:
+Open `index.html` in a browser, or start a local server:
 
 ```sh
 python3 -m http.server 8000
@@ -18,12 +20,8 @@ python3 -m http.server 8000
 
 Then visit `http://localhost:8000`.
 
-## Planned stack: MERN
+The app has no build step or package dependencies. An internet connection is needed for the live radio streams.
 
-The next development phase will move the app to:
+## Planned stack
 
-- **MongoDB** for storing station data
-- **Express.js** and **Node.js** for the backend API
-- **React.js** for the frontend
-
-The app will be developed with a maintainable structure, input validation, error handling, and tests for its main workflows and API operations.
+The current app is a browser-only prototype. The planned MERN architecture is MongoDB for station and queue data, Express.js and Node.js for the API, and React.js for the frontend.
