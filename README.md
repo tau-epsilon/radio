@@ -35,11 +35,29 @@ The backend seeds Groove Salad, Drone Zone, and DEF CON into MongoDB the first t
 
 ## Screenshots
 
-Screenshots will be added here. Place image files in `screenshots/` and link them below with Markdown, for example:
+### Home
 
-```md
-![Radio player](screenshots/player.png)
-```
+![Radio app home page](screenshots/first.png)
+
+### Browse radio stations
+
+![Available radio stations](screenshots/second.png)
+
+### Add a custom station
+
+![Custom station form](screenshots/third.png)
+
+### Music library and playback queue
+
+![Local music library, queue, and player](screenshots/fourth.png)
+
+### Synchronized lyrics
+
+![Song playback with synchronized lyrics](screenshots/fifth.png)
+
+### Listening statistics
+
+![Listening statistics dashboard](screenshots/stats.png)
 
 ## Problems Faced During Creation
 
