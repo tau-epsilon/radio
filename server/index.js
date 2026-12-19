@@ -22,6 +22,71 @@ function normalizeMusicText(value) {
     .trim();
 }
 
+async function sendLrclibLyrics(res, track) {
+  const lookupUrl = new URL("https://lrclib.net/api/get");
+  lookupUrl.searchParams.set("track_name", track.trackName);
+  lookupUrl.searchParams.set("artist_name", track.artistName);
+  if (track.albumName) lookupUrl.searchParams.set("album_name", track.albumName);
+  if (track.duration) lookupUrl.searchParams.set("duration", String(track.duration));
+
+  let response;
+  try {
+    response = await fetch(lookupUrl, {
+      headers: {
+        Accept: "application/json",
+        "User-Agent": "Radio App/0.2.0 (https://github.com/tau-epsilon/radio)",
+      },
+      signal: AbortSignal.timeout(8000),
+    });
+  } catch (error) {
+    console.error("LRCLIB lyrics lookup request failed.", error);
+    return res.status(502).json({ error: "The lyrics service is unavailable." });
+  }
+
+  if (response.status === 404) {
+    return res.json({ found: false, trackName: track.trackName, artistName: track.artistName });
+  }
+  if (response.status === 429 || response.status === 503) {
+    const retryAfter = response.headers.get("retry-after");
+    if (retryAfter) res.set("Retry-After", retryAfter);
+    return res.status(response.status).json({
+      error: response.status === 429
+        ? "LRCLIB is rate limiting lyrics lookups. Try again later."
+        : "LRCLIB is temporarily unavailable. Try again later.",
+    });
+  }
+  if (!response.ok) {
+    console.error(`LRCLIB lyrics lookup returned HTTP ${response.status}.`);
+    return res.status(502).json({ error: "The lyrics service returned an error." });
+  }
+
+  let data;
+  try {
+    data = await response.json();
+  } catch (error) {
+    console.error("LRCLIB lyrics lookup returned invalid JSON.", error);
+    return res.status(502).json({ error: "The lyrics service returned an invalid response." });
+  }
+  if (
+    !data ||
+    typeof data !== "object" ||
+    typeof data.instrumental !== "boolean" ||
+    (data.plainLyrics !== null && typeof data.plainLyrics !== "string") ||
+    (data.syncedLyrics !== null && typeof data.syncedLyrics !== "string")
+  ) {
+    return res.status(502).json({ error: "The lyrics service returned an unexpected response." });
+  }
+
+  return res.json({
+    found: true,
+    trackName: typeof data.trackName === "string" ? data.trackName : track.trackName,
+    artistName: typeof data.artistName === "string" ? data.artistName : track.artistName,
+    instrumental: data.instrumental,
+    plainLyrics: data.plainLyrics,
+    syncedLyrics: data.syncedLyrics,
+  });
+}
+
 app.use(express.json({ limit: "32kb" }));
 
 app.get("/api/health", (req, res) => {
@@ -171,7 +236,45 @@ app.get("/api/music-artwork", asyncRoute(async (req, res) => {
   res.json({
     trackTitle: typeof result.trackName === "string" ? result.trackName : null,
     artistName: typeof result.artistName === "string" ? result.artistName : null,
+    albumName: typeof result.collectionName === "string" ? result.collectionName : null,
+    duration: Number.isFinite(result.trackTimeMillis) && result.trackTimeMillis > 0
+      ? Math.round(result.trackTimeMillis / 1000)
+      : null,
     artworkUrl: result.artworkUrl100,
+  });
+}));
+
+app.get("/api/music-lyrics", asyncRoute(async (req, res) => {
+  const trackName = typeof req.query.trackName === "string" ? req.query.trackName.trim() : "";
+  const artistName = typeof req.query.artistName === "string" ? req.query.artistName.trim() : "";
+  const albumName = typeof req.query.albumName === "string" ? req.query.albumName.trim() : "";
+  const rawDuration = typeof req.query.duration === "string" ? Number(req.query.duration) : null;
+
+  if (
+    !trackName ||
+    trackName.length > 200 ||
+    !artistName ||
+    artistName.length > 160 ||
+    albumName.length > 200 ||
+    (rawDuration !== null && (!Number.isFinite(rawDuration) || rawDuration < 1 || rawDuration > 3600))
+  ) {
+    return res.status(400).json({ error: "Provide a track title and artist, with valid optional album and duration details." });
+  }
+
+  return sendLrclibLyrics(res, {
+    trackName,
+    artistName,
+    albumName,
+    duration: rawDuration === null ? null : Math.round(rawDuration),
+  });
+}));
+
+app.get("/api/public-domain-lyrics", asyncRoute(async (req, res) => {
+  return sendLrclibLyrics(res, {
+    trackName: "Auld Lang Syne",
+    artistName: "Traditional",
+    albumName: "Last Night of the Proms 2006",
+    duration: 54,
   });
 }));
 

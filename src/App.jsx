@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { activeLyricsIndex, lyricsText, parseSyncedLyrics } from "./lyrics.js";
 
 const queueStorageKey = "radio-app-queue";
 const listeningStorageKey = "radio-app-listening-ms";
@@ -14,12 +15,28 @@ async function requestJson(path, options) {
   try {
     payload = await response.json();
   } catch {
-    throw new Error(`The server returned an invalid response (${response.status}).`);
+    const error = new Error(response.ok
+      ? `The server returned an invalid response (${response.status}).`
+      : `Request failed (${response.status}).`);
+    error.status = response.status;
+    error.retryAfter = response.headers.get("Retry-After");
+    throw error;
   }
   if (!response.ok) {
-    throw new Error(payload.error || `Request failed (${response.status}).`);
+    const error = new Error(payload.error || `Request failed (${response.status}).`);
+    error.status = response.status;
+    error.retryAfter = response.headers.get("Retry-After");
+    throw error;
   }
   return payload;
+}
+
+function retryAfterTimestamp(value) {
+  if (!value) return 0;
+  const seconds = Number(value);
+  if (Number.isFinite(seconds)) return Date.now() + Math.max(0, seconds * 1000);
+  const timestamp = Date.parse(value);
+  return Number.isNaN(timestamp) ? 0 : Math.max(Date.now(), timestamp);
 }
 
 function makeId() {
@@ -157,10 +174,13 @@ function PlayerPage() {
   const [queueReady, setQueueReady] = useState(false);
   const [currentEntryId, setCurrentEntryId] = useState(null);
   const [listeningMs, setListeningMs] = useState(readListeningTime);
+  const [playbackTime, setPlaybackTime] = useState(0);
   const [status, setStatus] = useState({ message: "Ready when you are.", error: false });
   const [stationError, setStationError] = useState("");
   const [isLoadingStations, setIsLoadingStations] = useState(true);
   const audioRef = useRef(null);
+  const lyricsLineContainerRef = useRef(null);
+  const activeLyricLineRef = useRef(null);
   const fileInputRef = useRef(null);
   const currentEntryRef = useRef(null);
   const currentEntryIdRef = useRef(null);
@@ -171,6 +191,10 @@ function PlayerPage() {
   const sessionRef = useRef(null);
   const artworkLookupsRef = useRef(new Set());
   const artworkQueueRef = useRef(Promise.resolve());
+  const lyricsLookupsRef = useRef(new Set());
+  const lyricsQueueRef = useRef(Promise.resolve());
+  const lyricsRetryAtRef = useRef(0);
+  const [demoLyrics, setDemoLyrics] = useState({ status: "idle" });
   const stationsById = useMemo(() => new Map(stations.map((station) => [station.id, station])), [stations]);
 
   const showStatus = useCallback((message, error = false) => {
@@ -195,6 +219,8 @@ function PlayerPage() {
               artworkUrl: artwork.artworkUrl,
               artworkTitle: artwork.trackTitle,
               artworkArtist: artwork.artistName,
+              artworkAlbum: artwork.albumName,
+              artworkDuration: artwork.duration,
               artworkStatus: artwork.artworkUrl ? "found" : "not-found",
             }
             : item
@@ -207,6 +233,80 @@ function PlayerPage() {
       }
     });
   }, [showStatus]);
+
+  const enqueueLyricsLookup = useCallback((path, onSuccess, onFailure) => {
+    lyricsQueueRef.current = lyricsQueueRef.current.then(async () => {
+      const delay = Math.max(750, lyricsRetryAtRef.current - Date.now());
+      await new Promise((resolve) => window.setTimeout(resolve, delay));
+      try {
+        onSuccess(await requestJson(path));
+      } catch (error) {
+        lyricsRetryAtRef.current = Math.max(
+          lyricsRetryAtRef.current,
+          retryAfterTimestamp(error.retryAfter),
+        );
+        onFailure(error);
+      }
+    });
+  }, []);
+
+  const lookupSongLyrics = useCallback((entry) => {
+    if (lyricsLookupsRef.current.has(entry.id)) return;
+    lyricsLookupsRef.current.add(entry.id);
+    setQueue((items) => items.map((item) => (
+      item.id === entry.id ? { ...item, lyricsStatus: "searching" } : item
+    )));
+
+    const params = new URLSearchParams({
+      trackName: entry.artworkTitle,
+      artistName: entry.artworkArtist,
+    });
+    if (entry.artworkAlbum) params.set("albumName", entry.artworkAlbum);
+    if (entry.artworkDuration) params.set("duration", String(entry.artworkDuration));
+    enqueueLyricsLookup(`/api/music-lyrics?${params}`, (lyrics) => {
+      setQueue((items) => items.map((item) => (
+        item.id === entry.id
+          ? {
+            ...item,
+            lyricsStatus: !lyrics.found
+              ? "not-found"
+              : lyrics.instrumental
+                ? "instrumental"
+                : lyricsText(lyrics)
+                  ? "found"
+                  : "not-found",
+            lyricsPlain: lyrics.plainLyrics,
+            lyricsSynced: lyrics.syncedLyrics,
+          }
+          : item
+      )));
+    }, (error) => {
+      setQueue((items) => items.map((item) => (
+        item.id === entry.id
+          ? { ...item, lyricsStatus: "unavailable", lyricsError: error.message }
+          : item
+      )));
+    });
+  }, [enqueueLyricsLookup]);
+
+  const loadPublicDomainLyrics = () => {
+    if (demoLyrics.status === "searching" || demoLyrics.status === "found") return;
+    setDemoLyrics({ status: "searching" });
+    enqueueLyricsLookup("/api/public-domain-lyrics", (lyrics) => {
+      setDemoLyrics({
+        ...lyrics,
+        status: !lyrics.found
+          ? "not-found"
+          : lyrics.instrumental
+            ? "instrumental"
+            : lyricsText(lyrics)
+              ? "found"
+              : "not-found",
+      });
+    }, (error) => {
+      setDemoLyrics({ status: "unavailable", error: error.message });
+    });
+  };
 
   useEffect(() => {
     let active = true;
@@ -231,9 +331,12 @@ function PlayerPage() {
       if (!Array.isArray(saved)) {
         throw new Error("Saved queue is not a list.");
       }
-      setQueue(saved.filter(isValidQueueEntry).map((entry) => (
-        entry.type === "track" ? { ...entry, type: "song" } : entry
-      )));
+      setQueue(saved.filter(isValidQueueEntry).map((entry) => ({
+        ...entry,
+        type: entry.type === "track" ? "song" : entry.type,
+        artworkStatus: entry.artworkStatus === "searching" ? undefined : entry.artworkStatus,
+        lyricsStatus: entry.lyricsStatus === "searching" ? undefined : entry.lyricsStatus,
+      })));
     } catch {
       showStatus("The saved queue could not be read. You can start a new one.", true);
     }
@@ -272,6 +375,25 @@ function PlayerPage() {
       }
     });
   }, [lookupSongArtwork, queue, queueReady]);
+
+  useEffect(() => {
+    if (!queueReady) return;
+    queue.forEach((entry) => {
+      if (entry.type !== "song" || entry.lyricsStatus) return;
+      if (entry.artworkArtist && entry.artworkTitle) {
+        lookupSongLyrics(entry);
+      } else if (entry.artworkStatus === "not-found" || entry.artworkStatus === "unavailable") {
+        setQueue((items) => items.map((item) => (
+          item.id === entry.id
+            ? {
+              ...item,
+              lyricsStatus: entry.artworkStatus === "not-found" ? "no-artist" : "unavailable",
+            }
+            : item
+        )));
+      }
+    });
+  }, [lookupSongLyrics, queue, queueReady]);
 
   const elapsedForSession = useCallback((session) => {
     return session.totalMs + (
@@ -373,6 +495,7 @@ function PlayerPage() {
     currentEntryIdRef.current = entry.id;
     currentEntryRef.current = entry;
     setCurrentEntryId(entry.id);
+    setPlaybackTime(0);
     showStatus(`Loading ${getEntryTitle(entry)}…`);
 
     let source;
@@ -598,6 +721,21 @@ function PlayerPage() {
   };
 
   const currentEntry = queue.find((entry) => entry.id === currentEntryId);
+  const syncedLyrics = useMemo(
+    () => parseSyncedLyrics(currentEntry?.lyricsSynced),
+    [currentEntry?.lyricsSynced],
+  );
+  const activeSyncedLyricIndex = activeLyricsIndex(syncedLyrics, playbackTime);
+  useEffect(() => {
+    const line = activeLyricLineRef.current;
+    const container = lyricsLineContainerRef.current;
+    if (!line || !container) return;
+    const lineRect = line.getBoundingClientRect();
+    const containerRect = container.getBoundingClientRect();
+    container.scrollTop += lineRect.top - containerRect.top -
+      (container.clientHeight - line.clientHeight) / 2;
+  }, [activeSyncedLyricIndex, currentEntryId]);
+
   const currentStation = currentEntry?.type === "station"
     ? stationsById.get(currentEntry.stationId)
     : null;
@@ -710,6 +848,27 @@ function PlayerPage() {
             }}
           />
           <p className="format-note">FLAC playback depends on your browser. Song titles are searched with Apple’s iTunes API for cover art; audio files stay local.</p>
+          <div className="lyrics-demo">
+            <p className="section-kicker">Public-domain lyrics sample</p>
+            <h3>Auld Lang Syne <span>· Traditional</span></h3>
+            <button
+              className="lyrics-demo-button"
+              type="button"
+              onClick={loadPublicDomainLyrics}
+              disabled={demoLyrics.status === "searching" || demoLyrics.status === "found"}
+            >
+              {demoLyrics.status === "searching" ? "Loading lyrics…" : demoLyrics.status === "found" ? "Lyrics loaded" : "Load sample lyrics"}
+            </button>
+            {demoLyrics.status === "found" && (
+              <>
+                <pre className="lyrics-text">{lyricsText(demoLyrics)}</pre>
+                <LyricsAttribution />
+              </>
+            )}
+            {demoLyrics.status === "instrumental" && <p className="lyrics-message">This recording is instrumental.</p>}
+            {demoLyrics.status === "not-found" && <p className="lyrics-message">No lyrics were found for this sample.</p>}
+            {demoLyrics.status === "unavailable" && <p className="lyrics-message status-error">{demoLyrics.error}</p>}
+          </div>
         </section>
 
         <section className="queue-panel" aria-labelledby="queue-heading">
@@ -777,6 +936,9 @@ function PlayerPage() {
             controls
             preload="none"
             aria-label="Audio playback"
+            onLoadedMetadata={(event) => setPlaybackTime(event.currentTarget.currentTime)}
+            onTimeUpdate={(event) => setPlaybackTime(event.currentTarget.currentTime)}
+            onSeeked={(event) => setPlaybackTime(event.currentTarget.currentTime)}
             onPlaying={handlePlaying}
             onPause={() => stopPlaybackSegment(true)}
             onWaiting={() => {
@@ -799,6 +961,59 @@ function PlayerPage() {
           </audio>
           <button className="transport-button" type="button" aria-label="Play next queue item" title="Next" onClick={() => playAdjacent(1)}>&gt;|</button>
         </div>
+      </section>
+
+      <section className="lyrics-panel" aria-labelledby="lyrics-heading" aria-live="polite">
+        <div className="section-heading compact-heading">
+          <div>
+            <p className="section-kicker">Now playing</p>
+            <h2 id="lyrics-heading">Lyrics</h2>
+          </div>
+          {currentEntry?.type === "song" && currentEntry.artworkArtist && (
+            <span className="queue-count">{currentEntry.artworkArtist}</span>
+          )}
+        </div>
+        {!currentEntry || currentEntry.type !== "song" ? (
+          <p className="lyrics-message">Play a local song to look up its lyrics.</p>
+        ) : currentEntry.lyricsStatus === "searching" ? (
+          <p className="lyrics-message">Looking up lyrics on LRCLIB…</p>
+        ) : currentEntry.lyricsStatus === "found" ? (
+          <>
+            {syncedLyrics.length > 0 ? (
+              <ol className="lyrics-lines" ref={lyricsLineContainerRef} aria-label="Synchronized lyrics">
+                {syncedLyrics.map((line, index) => (
+                  <li
+                    className={`lyric-line${index === activeSyncedLyricIndex ? " lyric-line-active" : ""}`}
+                    key={`${line.time}:${index}`}
+                    aria-current={index === activeSyncedLyricIndex ? "true" : undefined}
+                    ref={index === activeSyncedLyricIndex ? activeLyricLineRef : null}
+                  >
+                    {line.text}
+                  </li>
+                ))}
+              </ol>
+            ) : (
+              <>
+                <p className="lyrics-message">LRCLIB has no timed lyrics for this track; showing plain lyrics.</p>
+                <pre className="lyrics-text">{lyricsText({
+                  plainLyrics: currentEntry.lyricsPlain,
+                  syncedLyrics: currentEntry.lyricsSynced,
+                })}</pre>
+              </>
+            )}
+            <LyricsAttribution />
+          </>
+        ) : currentEntry.lyricsStatus === "instrumental" ? (
+          <p className="lyrics-message">This track is marked as instrumental.</p>
+        ) : currentEntry.lyricsStatus === "not-found" ? (
+          <p className="lyrics-message">No lyrics were found for this track.</p>
+        ) : currentEntry.lyricsStatus === "no-artist" ? (
+          <p className="lyrics-message">Could not identify the artist, so LRCLIB could not be searched.</p>
+        ) : currentEntry.lyricsStatus === "unavailable" ? (
+          <p className="lyrics-message status-error">{currentEntry.lyricsError || "The lyrics service is unavailable."}</p>
+        ) : (
+          <p className="lyrics-message">Waiting for track information…</p>
+        )}
       </section>
 
       <p className={`status-message${status.error ? " status-error" : ""}`} role="status" aria-live="polite">{status.message}</p>
@@ -971,6 +1186,14 @@ function NowPlayingArtwork({ entry }) {
       <strong aria-hidden="true">♫</strong>
       <span>{note}</span>
     </div>
+  );
+}
+
+function LyricsAttribution() {
+  return (
+    <p className="lyrics-attribution">
+      Lyrics provided by <a href="https://lrclib.net" target="_blank" rel="noreferrer">LRCLIB</a>.
+    </p>
   );
 }
 
