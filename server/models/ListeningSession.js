@@ -2,6 +2,7 @@ import mongoose from "mongoose";
 
 const listeningSessionSchema = new mongoose.Schema(
   {
+    userId: { type: mongoose.Schema.Types.ObjectId, ref: "Account", required: true },
     sessionId: { type: String, required: true, unique: true, trim: true },
     source: { type: String, enum: ["station", "song"], required: true },
     stationId: { type: mongoose.Schema.Types.ObjectId, ref: "Station", default: null },

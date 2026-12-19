@@ -35,7 +35,7 @@ export async function seedStations() {
     stations.map((station) => ({
       updateOne: {
         filter: { slug: station.slug },
-        update: { $setOnInsert: station },
+        update: { $setOnInsert: station, $set: { shared: true } },
         upsert: true,
       },
     })),

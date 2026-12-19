@@ -144,31 +144,251 @@ function isValidQueueEntry(entry) {
     typeof entry.title === "string";
 }
 
-function Navigation({ isStats }) {
+function Navigation({ isStats, account, setAccount, authLoading, authError }) {
   return (
-    <header className="site-topline">
-      <a className="brand-link" href="/" aria-label="Radio App home">
-        Radio App <span>0.02</span>
-      </a>
-      <nav className="site-nav" aria-label="Main navigation">
-        <a href="/" aria-current={!isStats ? "page" : undefined}>Player</a>
-        <a href="/stats" aria-current={isStats ? "page" : undefined}>Stats</a>
-      </nav>
-    </header>
+    <>
+      <header className="site-topline">
+        <a className="brand-link" href="/" aria-label="Radio App home">
+          Radio App <span>0.02</span>
+        </a>
+        <nav className="site-nav" aria-label="Main navigation">
+          <a href="/" aria-current={!isStats ? "page" : undefined}>Player</a>
+          <a href="/stats" aria-current={isStats ? "page" : undefined}>Stats</a>
+        </nav>
+      </header>
+      <AccountPanel account={account} setAccount={setAccount} loading={authLoading} authError={authError} />
+    </>
   );
 }
 
 function App() {
   const isStats = window.location.pathname.replace(/\/+$/, "") === "/stats";
+  const [account, setAccount] = useState(null);
+  const [authLoading, setAuthLoading] = useState(true);
+  const [authError, setAuthError] = useState("");
+
+  useEffect(() => {
+    let active = true;
+    requestJson("/api/auth/me")
+      .then(({ account: currentAccount }) => {
+        if (active) setAccount(currentAccount);
+      })
+      .catch(() => {
+        if (active) {
+          setAccount(null);
+          setAuthError("Could not check your account. Reload the page to try again.");
+        }
+      })
+      .finally(() => {
+        if (active) setAuthLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
   return (
     <main className="player">
-      <Navigation isStats={isStats} />
-      {isStats ? <StatsPage /> : <PlayerPage />}
+      <Navigation
+        isStats={isStats}
+        account={account}
+        setAccount={setAccount}
+        authLoading={authLoading}
+        authError={authError}
+      />
+      {isStats
+        ? <StatsPage key={account?.id || "signed-out"} account={account} authLoading={authLoading} />
+        : <PlayerPage key={account?.id || "signed-out"} account={account} />}
     </main>
   );
 }
 
-function PlayerPage() {
+function AccountPanel({ account, setAccount, loading, authError }) {
+  const [mode, setMode] = useState("login");
+  const [message, setMessage] = useState("");
+  const [error, setError] = useState(false);
+  const [pendingAccounts, setPendingAccounts] = useState(null);
+  const [working, setWorking] = useState(false);
+
+  const submitCredentials = async (event) => {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const formData = new FormData(form);
+    setWorking(true);
+    setMessage("");
+    setError(false);
+    try {
+      const response = await requestJson(`/api/auth/${mode === "register" ? "register" : "login"}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          email: formData.get("email"),
+          password: formData.get("password"),
+        }),
+      });
+      form.reset();
+      if (mode === "register") {
+        setMessage(response.message);
+      } else {
+        setAccount(response.account);
+        setMessage(`Signed in as ${response.account.email}.`);
+      }
+    } catch (requestError) {
+      setMessage(requestError.message);
+      setError(true);
+    } finally {
+      setWorking(false);
+    }
+  };
+
+  const signOut = async () => {
+    setWorking(true);
+    setMessage("");
+    try {
+      await requestJson("/api/auth/logout", { method: "POST" });
+      setAccount(null);
+      setPendingAccounts(null);
+      setMessage("You have signed out.");
+    } catch (requestError) {
+      setMessage(requestError.message);
+      setError(true);
+    } finally {
+      setWorking(false);
+    }
+  };
+
+  const loadPendingAccounts = async () => {
+    setWorking(true);
+    setMessage("");
+    try {
+      setPendingAccounts(await requestJson("/api/admin/pending-accounts"));
+    } catch (requestError) {
+      setMessage(requestError.message);
+      setError(true);
+    } finally {
+      setWorking(false);
+    }
+  };
+
+  const approveAccount = async (accountId) => {
+    setWorking(true);
+    setMessage("");
+    try {
+      await requestJson(`/api/admin/accounts/${encodeURIComponent(accountId)}/approve`, { method: "POST" });
+      setPendingAccounts((items) => items.filter((item) => item.id !== accountId));
+      setMessage("Account approved.");
+    } catch (requestError) {
+      setMessage(requestError.message);
+      setError(true);
+    } finally {
+      setWorking(false);
+    }
+  };
+
+  return (
+    <section className="account-panel" aria-label="Account">
+      {loading ? (
+        <p className="account-message">Checking account…</p>
+      ) : account ? (
+        <>
+          <div className="account-controls">
+            <p className="account-message">
+              Signed in as <strong>{account.email}</strong>
+              {account.role === "admin" ? <span className="account-role">Administrator</span> : null}
+            </p>
+            <div className="account-actions">
+              {account.role === "admin" && (
+                <button
+                  className="account-button"
+                  type="button"
+                  onClick={() => pendingAccounts === null ? void loadPendingAccounts() : setPendingAccounts(null)}
+                  disabled={working}
+                >
+                  {pendingAccounts === null ? "Review sign-ups" : "Hide sign-ups"}
+                </button>
+              )}
+              <button className="account-button" type="button" onClick={() => void signOut()} disabled={working}>
+                Sign out
+              </button>
+            </div>
+          </div>
+          {pendingAccounts && (
+            <div className="pending-accounts">
+              <h2>Pending registrations</h2>
+              {pendingAccounts.length === 0 ? (
+                <p className="account-message">There are no accounts waiting for approval.</p>
+              ) : (
+                <ul>
+                  {pendingAccounts.map((pending) => (
+                    <li key={pending.id}>
+                      <span>{pending.email}</span>
+                      <button
+                        className="account-button"
+                        type="button"
+                        onClick={() => void approveAccount(pending.id)}
+                        disabled={working}
+                      >
+                        Approve
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          )}
+        </>
+      ) : (
+        <>
+          <div className="account-mode-buttons">
+            <button
+              className="account-mode-button"
+              type="button"
+              aria-pressed={mode === "login"}
+              onClick={() => { setMode("login"); setMessage(""); }}
+            >
+              Sign in
+            </button>
+            <button
+              className="account-mode-button"
+              type="button"
+              aria-pressed={mode === "register"}
+              onClick={() => { setMode("register"); setMessage(""); }}
+            >
+              Create account
+            </button>
+          </div>
+          <form className="account-form" onSubmit={(event) => void submitCredentials(event)}>
+            <label>
+              Email
+              <input name="email" type="email" maxLength="254" autoComplete="email" required />
+            </label>
+            <label>
+              Password
+              <input
+                name="password"
+                type="password"
+                minLength={mode === "register" ? 12 : undefined}
+                maxLength="128"
+                autoComplete={mode === "register" ? "new-password" : "current-password"}
+                required
+              />
+            </label>
+            <button className="account-button account-submit" type="submit" disabled={working}>
+              {working ? "Please wait…" : mode === "register" ? "Request account" : "Sign in"}
+            </button>
+          </form>
+          {mode === "register" && (
+            <p className="account-message">New registrations need administrator approval. Passwords are stored as salted hashes.</p>
+          )}
+        </>
+      )}
+      {authError && !account && <p className="account-message status-error" role="alert">{authError}</p>}
+      {message && <p className={`account-message${error ? " status-error" : ""}`} role={error ? "alert" : "status"}>{message}</p>}
+    </section>
+  );
+}
+
+function PlayerPage({ account }) {
   const [stations, setStations] = useState([]);
   const [queue, setQueue] = useState([]);
   const [queueReady, setQueueReady] = useState(false);
@@ -310,6 +530,9 @@ function PlayerPage() {
 
   useEffect(() => {
     let active = true;
+    setStations([]);
+    setStationError("");
+    setIsLoadingStations(true);
     requestJson("/api/stations")
       .then((data) => {
         if (active) setStations(data);
@@ -323,7 +546,7 @@ function PlayerPage() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [account?.id]);
 
   useEffect(() => {
     try {
@@ -402,6 +625,7 @@ function PlayerPage() {
   }, []);
 
   const reportSession = useCallback(async (session, force = false) => {
+    if (!account?.id || session.accountId !== account.id) return;
     const totalSeconds = Math.floor(elapsedForSession(session) / 1000);
     if (!force && totalSeconds - session.lastAttemptedSeconds < 10) return;
     if (session.pending) {
@@ -439,7 +663,7 @@ function PlayerPage() {
         void reportSession(session, true);
       }
     }
-  }, [elapsedForSession, showStatus]);
+  }, [account?.id, elapsedForSession, showStatus]);
 
   const stopPlaybackSegment = useCallback((report = true) => {
     const now = performance.now();
@@ -550,7 +774,8 @@ function PlayerPage() {
       } else {
         const station = entry.type === "station" ? stationsById.get(entry.stationId) : null;
         const nextSession = {
-          id: makeId(),
+          id: `${account?.id || "guest"}:${makeId()}`,
+          accountId: account?.id || null,
           entryId: entry.id,
           source: entry.type === "station" ? "station" : "song",
           stationId: station?.id,
@@ -568,7 +793,7 @@ function PlayerPage() {
       }
     }
     showStatus(`Playing ${getEntryTitle(entry)}.`);
-  }, [getEntryTitle, reportSession, showStatus, stationsById]);
+  }, [account?.id, getEntryTitle, reportSession, showStatus, stationsById]);
 
   useEffect(() => {
     const timer = window.setInterval(() => {
@@ -592,6 +817,14 @@ function PlayerPage() {
       finishPlaybackSession();
     };
   }, [finishPlaybackSession, reportSession, stopPlaybackSegment]);
+
+  useEffect(() => {
+    if (sessionRef.current && sessionRef.current.accountId !== (account?.id || null)) {
+      stopPlaybackSegment(false);
+      sessionRef.current = null;
+      audioRef.current?.pause();
+    }
+  }, [account?.id, stopPlaybackSegment]);
 
   const addStation = (station) => {
     const entry = { id: makeId(), type: "station", stationId: station.id };
@@ -792,7 +1025,7 @@ function PlayerPage() {
             <h2 id="custom-station-heading">Add a custom station</h2>
           </div>
         </div>
-        <form className="custom-station-form" onSubmit={(event) => void addCustomStation(event)}>
+        {account ? <form className="custom-station-form" onSubmit={(event) => void addCustomStation(event)}>
           <label>
             Station name
             <input name="name" type="text" minLength="2" maxLength="80" autoComplete="off" required />
@@ -819,8 +1052,8 @@ function PlayerPage() {
           <button className="add-station custom-station-submit" type="submit">
             Save and queue station <span aria-hidden="true">+</span>
           </button>
-        </form>
-        <p className="custom-station-note">Only HTTPS stream URLs are accepted. Saved stations are shared by this app’s users.</p>
+        </form> : <p className="custom-station-note">Sign in to save custom stations to your account.</p>}
+        <p className="custom-station-note">Only HTTPS stream URLs are accepted. Custom stations are private to your account; built-in stations remain shared.</p>
       </section>
 
       <div className="library-queue">
@@ -1022,14 +1255,22 @@ function PlayerPage() {
   );
 }
 
-function StatsPage() {
+function StatsPage({ account, authLoading }) {
   const [stats, setStats] = useState(null);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
   const [refreshKey, setRefreshKey] = useState(0);
 
   useEffect(() => {
+    if (authLoading) return undefined;
+    if (!account) {
+      setStats(null);
+      setLoading(false);
+      setError("");
+      return undefined;
+    }
     let active = true;
+    setStats(null);
     setLoading(true);
     requestJson("/api/stats")
       .then((data) => {
@@ -1047,7 +1288,7 @@ function StatsPage() {
     return () => {
       active = false;
     };
-  }, [refreshKey]);
+  }, [account?.id, authLoading, refreshKey]);
 
   return (
     <>
@@ -1059,6 +1300,7 @@ function StatsPage() {
         </div>
         <button className="refresh-button" type="button" onClick={() => setRefreshKey((key) => key + 1)}>Refresh stats</button>
       </header>
+      {!authLoading && !account && <p className="empty-state">Sign in to view your private listening history and statistics.</p>}
       {error && <p className="inline-error" role="alert">Could not load listening stats: {error}</p>}
       {loading && !stats ? (
         <p className="empty-state">Loading your stats…</p>

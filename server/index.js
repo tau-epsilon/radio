@@ -1,9 +1,13 @@
 import express from "express";
 import mongoose from "mongoose";
+import { randomBytes } from "node:crypto";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import Account from "./models/Account.js";
+import LoginSession from "./models/LoginSession.js";
 import ListeningSession from "./models/ListeningSession.js";
 import Station from "./models/Station.js";
+import { hashPassword, hashSessionToken, verifyPassword } from "./auth.js";
 import { seedStations } from "./seed.js";
 
 const app = express();
@@ -12,6 +16,93 @@ const distDirectory = path.join(projectRoot, "dist");
 const asyncRoute = (handler) => (req, res, next) => {
   Promise.resolve(handler(req, res, next)).catch(next);
 };
+const sessionCookieName = "radio_session";
+const sessionLifetimeMs = 7 * 24 * 60 * 60 * 1000;
+const sessionCookieOptions = {
+  httpOnly: true,
+  sameSite: "lax",
+  secure: process.env.NODE_ENV === "production",
+  path: "/",
+};
+
+function getSessionToken(req) {
+  const cookies = req.get("cookie")?.split(";") || [];
+  for (const cookie of cookies) {
+    const separator = cookie.indexOf("=");
+    if (separator < 0 || cookie.slice(0, separator).trim() !== sessionCookieName) continue;
+    const token = cookie.slice(separator + 1).trim();
+    return /^[A-Za-z0-9_-]{40,60}$/.test(token) ? token : null;
+  }
+  return null;
+}
+
+async function loadAccount(req) {
+  const token = getSessionToken(req);
+  if (!token) return null;
+  const session = await LoginSession.findOne({
+    tokenHash: hashSessionToken(token),
+    expiresAt: { $gt: new Date() },
+  }).select("accountId");
+  if (!session) return null;
+  const account = await Account.findOne({ _id: session.accountId, status: "active" })
+    .select("email role");
+  if (!account) {
+    await LoginSession.deleteOne({ _id: session._id });
+    return null;
+  }
+  return account;
+}
+
+const optionalAuth = asyncRoute(async (req, res, next) => {
+  req.account = await loadAccount(req);
+  next();
+});
+
+function requireAuth(req, res, next) {
+  if (!req.account) return res.status(401).json({ error: "Sign in to use this feature." });
+  next();
+}
+
+function requireAdmin(req, res, next) {
+  if (req.account?.role !== "admin") {
+    return res.status(403).json({ error: "Administrator access is required." });
+  }
+  next();
+}
+
+function accountResponse(account) {
+  return {
+    id: account._id.toString(),
+    email: account.email,
+    role: account.role,
+  };
+}
+
+async function provisionAdmin() {
+  const email = process.env.ADMIN_EMAIL?.trim().toLowerCase();
+  const password = process.env.ADMIN_PASSWORD;
+  if (!email && !password) return;
+  if (!email || !password) {
+    throw new Error("Set both ADMIN_EMAIL and ADMIN_PASSWORD to provision the administrator account.");
+  }
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || password.length < 12 || password.length > 128) {
+    throw new Error("ADMIN_EMAIL must be valid and ADMIN_PASSWORD must be 12–128 characters long.");
+  }
+
+  const existing = await Account.findOne({ email }).select("role status");
+  if (existing) {
+    if (existing.role !== "admin" || existing.status !== "active") {
+      throw new Error("The configured administrator email already belongs to a non-administrator account.");
+    }
+    return;
+  }
+  await Account.create({
+    email,
+    passwordHash: await hashPassword(password),
+    role: "admin",
+    status: "active",
+  });
+}
 
 function normalizeMusicText(value) {
   return value
@@ -93,15 +184,117 @@ app.get("/api/health", (req, res) => {
   res.json({ status: "ok", database: mongoose.connection.readyState === 1 ? "connected" : "disconnected" });
 });
 
-app.get("/api/stations", asyncRoute(async (req, res) => {
-  const stations = await Station.find({ active: true })
+app.get("/api/auth/me", optionalAuth, (req, res) => {
+  res.json({ account: req.account ? accountResponse(req.account) : null });
+});
+
+app.post("/api/auth/register", asyncRoute(async (req, res) => {
+  const body = req.body && typeof req.body === "object" && !Array.isArray(req.body)
+    ? req.body
+    : {};
+  const email = typeof body.email === "string" ? body.email.trim().toLowerCase() : "";
+  const password = body.password;
+  if (
+    !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ||
+    email.length > 254 ||
+    typeof password !== "string" ||
+    password.length < 12 ||
+    password.length > 128
+  ) {
+    return res.status(400).json({ error: "Enter a valid email address and a password of 12–128 characters." });
+  }
+
+  try {
+    await Account.create({
+      email,
+      passwordHash: await hashPassword(password),
+      role: "user",
+      status: "pending",
+    });
+  } catch (error) {
+    if (error.code === 11000) {
+      return res.status(409).json({ error: "An account with that email address already exists." });
+    }
+    throw error;
+  }
+  res.status(202).json({ message: "Registration received. An administrator must approve your account before you can sign in." });
+}));
+
+app.post("/api/auth/login", asyncRoute(async (req, res) => {
+  const body = req.body && typeof req.body === "object" && !Array.isArray(req.body)
+    ? req.body
+    : {};
+  const email = typeof body.email === "string" ? body.email.trim().toLowerCase() : "";
+  const password = typeof body.password === "string" && body.password.length <= 128
+    ? body.password
+    : "";
+  if (!email || !password) {
+    return res.status(400).json({ error: "Enter your email address and password." });
+  }
+
+  const account = await Account.findOne({ email }).select("+passwordHash");
+  if (!account || !(await verifyPassword(password, account.passwordHash))) {
+    return res.status(401).json({ error: "Email or password is incorrect." });
+  }
+  if (account.status !== "active") {
+    return res.status(403).json({ error: "Your registration is awaiting administrator approval." });
+  }
+
+  const token = randomBytes(32).toString("base64url");
+  const expiresAt = new Date(Date.now() + sessionLifetimeMs);
+  await LoginSession.create({
+    accountId: account._id,
+    tokenHash: hashSessionToken(token),
+    expiresAt,
+  });
+  res.cookie(sessionCookieName, token, {
+    ...sessionCookieOptions,
+    maxAge: sessionLifetimeMs,
+  });
+  res.json({ account: accountResponse(account) });
+}));
+
+app.post("/api/auth/logout", asyncRoute(async (req, res) => {
+  const token = getSessionToken(req);
+  if (token) await LoginSession.deleteOne({ tokenHash: hashSessionToken(token) });
+  res.clearCookie(sessionCookieName, sessionCookieOptions);
+  res.json({ account: null });
+}));
+
+app.get("/api/admin/pending-accounts", optionalAuth, requireAuth, requireAdmin, asyncRoute(async (req, res) => {
+  const accounts = await Account.find({ status: "pending", role: "user" })
+    .sort({ createdAt: 1 })
+    .limit(200)
+    .select("email createdAt")
+    .lean();
+  res.json(accounts.map(({ _id, ...account }) => ({ ...account, id: _id.toString() })));
+}));
+
+app.post("/api/admin/accounts/:accountId/approve", optionalAuth, requireAuth, requireAdmin, asyncRoute(async (req, res) => {
+  if (!mongoose.Types.ObjectId.isValid(req.params.accountId)) {
+    return res.status(400).json({ error: "Invalid account identifier." });
+  }
+  const account = await Account.findOneAndUpdate(
+    { _id: req.params.accountId, status: "pending", role: "user" },
+    { $set: { status: "active" } },
+    { returnDocument: "after" },
+  ).select("email role");
+  if (!account) return res.status(404).json({ error: "Pending account not found." });
+  res.json({ account: accountResponse(account) });
+}));
+
+app.get("/api/stations", optionalAuth, asyncRoute(async (req, res) => {
+  const ownerFilter = req.account
+    ? { $or: [{ shared: true }, { ownerId: req.account._id }] }
+    : { shared: true };
+  const stations = await Station.find({ active: true, ...ownerFilter })
     .sort({ sortOrder: 1, name: 1 })
     .select("name slug provider genre description streamUrl")
     .lean();
   res.json(stations.map(({ _id, ...station }) => ({ ...station, id: _id.toString() })));
 }));
 
-app.post("/api/stations", asyncRoute(async (req, res) => {
+app.post("/api/stations", optionalAuth, requireAuth, asyncRoute(async (req, res) => {
   const body = req.body && typeof req.body === "object" && !Array.isArray(req.body)
     ? req.body
     : {};
@@ -142,16 +335,18 @@ app.post("/api/stations", asyncRoute(async (req, res) => {
     return res.status(400).json({ error: "Custom station streams must use HTTPS and cannot include credentials." });
   }
 
-  const slug = name.trim()
+  const slugBase = name.trim()
     .normalize("NFKD")
     .replace(/\p{Diacritic}/gu, "")
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-|-$/g, "")
-    .slice(0, 60) || "custom-station";
+    .slice(0, 40) || "custom-station";
+  const slug = `${slugBase}-${req.account._id.toString()}`;
 
   try {
     const station = await Station.create({
+      ownerId: req.account._id,
       name: name.trim(),
       slug,
       provider,
@@ -278,7 +473,7 @@ app.get("/api/public-domain-lyrics", asyncRoute(async (req, res) => {
   });
 }));
 
-app.post("/api/listening-sessions", asyncRoute(async (req, res) => {
+app.post("/api/listening-sessions", optionalAuth, requireAuth, asyncRoute(async (req, res) => {
   const { sessionId, source, stationId, title, totalSeconds } = req.body;
   if (
     typeof sessionId !== "string" ||
@@ -294,13 +489,20 @@ app.post("/api/listening-sessions", asyncRoute(async (req, res) => {
   ) {
     return res.status(400).json({ error: "Invalid listening session data." });
   }
+  if (!sessionId.startsWith(`${req.account._id.toString()}:`)) {
+    return res.status(400).json({ error: "The listening session does not belong to this account." });
+  }
 
   let normalizedStationId = null;
   if (source === "station") {
     if (!mongoose.Types.ObjectId.isValid(stationId)) {
       return res.status(400).json({ error: "A valid station is required for radio listening sessions." });
     }
-    const station = await Station.findOne({ _id: stationId, active: true }).select("_id");
+    const station = await Station.findOne({
+      _id: stationId,
+      active: true,
+      $or: [{ shared: true }, { ownerId: req.account._id }],
+    }).select("_id");
     if (!station) {
       return res.status(404).json({ error: "Station not found." });
     }
@@ -308,9 +510,10 @@ app.post("/api/listening-sessions", asyncRoute(async (req, res) => {
   }
 
   const session = await ListeningSession.findOneAndUpdate(
-    { sessionId },
+    { sessionId, userId: req.account._id },
     {
       $set: {
+        userId: req.account._id,
         source,
         stationId: normalizedStationId,
         title: title.trim(),
@@ -323,12 +526,13 @@ app.post("/api/listening-sessions", asyncRoute(async (req, res) => {
   res.status(200).json({ sessionId: session.sessionId, totalSeconds: session.totalSeconds });
 }));
 
-app.get("/api/stats", asyncRoute(async (req, res) => {
+app.get("/api/stats", optionalAuth, requireAuth, asyncRoute(async (req, res) => {
   const [summary = { totalSeconds: 0, sessionCount: 0 }] = await ListeningSession.aggregate([
+    { $match: { userId: req.account._id } },
     { $group: { _id: null, totalSeconds: { $sum: "$totalSeconds" }, sessionCount: { $sum: 1 } } },
   ]);
   const stationTotals = await ListeningSession.aggregate([
-    { $match: { source: "station", stationId: { $ne: null } } },
+    { $match: { userId: req.account._id, source: "station", stationId: { $ne: null } } },
     {
       $group: {
         _id: "$stationId",
@@ -350,7 +554,7 @@ app.get("/api/stats", asyncRoute(async (req, res) => {
     { $project: { _id: 0, id: "$_id", name: { $ifNull: ["$station.name", "$title"] }, totalSeconds: 1, sessions: 1 } },
   ]);
   const songTotals = await ListeningSession.aggregate([
-    { $match: { source: "song" } },
+    { $match: { userId: req.account._id, source: "song" } },
     {
       $group: {
         _id: "$title",
@@ -362,7 +566,7 @@ app.get("/api/stats", asyncRoute(async (req, res) => {
     { $limit: 10 },
     { $project: { _id: 0, title: "$_id", totalSeconds: 1, sessions: 1 } },
   ]);
-  const recentSessions = await ListeningSession.find()
+  const recentSessions = await ListeningSession.find({ userId: req.account._id })
     .sort({ updatedAt: -1 })
     .limit(10)
     .populate("stationId", "name")
@@ -411,6 +615,7 @@ async function start() {
   const port = Number(process.env.API_PORT || 3001);
   await mongoose.connect(mongoUri, { serverSelectionTimeoutMS: 10_000 });
   await seedStations();
+  await provisionAdmin();
   app.listen(port, "0.0.0.0", () => {
     console.log(`Radio API listening on http://0.0.0.0:${port}`);
   });

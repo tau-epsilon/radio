@@ -8,6 +8,7 @@
     "dev:api": "node --env-file-if-exists=.env --watch server/index.js",
     "dev:web": "vite --host 0.0.0.0 --strictPort",
     "build": "vite build",
+    "test": "node --test",
     "start": "node --env-file-if-exists=.env server/index.js"
   },
   "dependencies": {

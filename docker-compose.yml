@@ -7,6 +7,8 @@ services:
         condition: service_healthy
     environment:
       API_PORT: 3001
+      ADMIN_EMAIL: ${ADMIN_EMAIL:-}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
       MONGODB_URI: mongodb://mongo:27017/radio_app
     ports:
       - "127.0.0.1:3001:3001"

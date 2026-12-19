@@ -2,6 +2,8 @@ import mongoose from "mongoose";
 
 const stationSchema = new mongoose.Schema(
   {
+    ownerId: { type: mongoose.Schema.Types.ObjectId, ref: "Account", default: null },
+    shared: { type: Boolean, default: false },
     name: { type: String, required: true, trim: true },
     slug: { type: String, required: true, unique: true, trim: true },
     provider: { type: String, required: true, trim: true },

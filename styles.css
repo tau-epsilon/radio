@@ -840,6 +840,144 @@ footer {
   color: #d7edb5;
 }
 
+.account-panel {
+  display: grid;
+  gap: 0.8rem;
+  margin: -2.35rem 0 2.5rem;
+  padding: 1rem;
+  border: 1px solid #30372e;
+  border-radius: 14px;
+  background: rgb(24 29 25 / 88%);
+}
+
+.account-controls {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.account-message {
+  margin: 0;
+  color: #9da49a;
+  font-size: 0.76rem;
+  line-height: 1.5;
+}
+
+.account-message strong {
+  color: #d7edb5;
+}
+
+.account-role {
+  margin-left: 0.65rem;
+  color: #b6d681;
+  font-size: 0.66rem;
+  text-transform: uppercase;
+}
+
+.account-actions,
+.account-mode-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.account-button,
+.account-mode-button {
+  min-height: 36px;
+  padding: 0.5rem 0.7rem;
+  border: 1px solid #45523a;
+  border-radius: 8px;
+  background: #20291d;
+  color: #d7edb5;
+  font: inherit;
+  font-size: 0.72rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.account-button:hover:not(:disabled),
+.account-mode-button[aria-pressed="true"] {
+  border-color: #9aba6d;
+  background: #35442a;
+}
+
+.account-button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.account-button:focus-visible,
+.account-mode-button:focus-visible {
+  outline: 2px solid #b6d681;
+  outline-offset: 3px;
+}
+
+.account-form {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr)) auto;
+  align-items: end;
+  gap: 0.7rem;
+}
+
+.account-form label {
+  display: grid;
+  gap: 0.35rem;
+  color: #d3d9cd;
+  font-size: 0.7rem;
+}
+
+.account-form input {
+  width: 100%;
+  min-width: 0;
+  min-height: 36px;
+  padding: 0.5rem 0.65rem;
+  border: 1px solid #394233;
+  border-radius: 8px;
+  background: #151a16;
+  color: #f4f3ec;
+  font: inherit;
+}
+
+.account-form input:focus-visible {
+  border-color: #9aba6d;
+  outline: 2px solid #b6d681;
+  outline-offset: 2px;
+}
+
+.account-submit {
+  min-width: 110px;
+}
+
+.pending-accounts {
+  padding-top: 0.65rem;
+  border-top: 1px solid #30372e;
+}
+
+.pending-accounts h2 {
+  margin: 0 0 0.5rem;
+  font-size: 0.95rem;
+}
+
+.pending-accounts ul {
+  display: grid;
+  gap: 0.4rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.pending-accounts li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding-top: 0.45rem;
+  border-top: 1px solid #30372e;
+  color: #d3d9cd;
+  font-size: 0.76rem;
+}
+
 .stats-header {
   display: flex;
   align-items: end;
@@ -1028,6 +1166,24 @@ footer {
 @media (max-width: 640px) {
   .site-topline {
     margin-bottom: 2.3rem;
+  }
+
+  .account-panel {
+    margin-top: -1.5rem;
+    margin-bottom: 2rem;
+  }
+
+  .account-controls {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .account-form {
+    grid-template-columns: 1fr;
+  }
+
+  .account-submit {
+    width: 100%;
   }
 
   .stats-header {
