@@ -1,26 +1,23 @@
 # Radio App
 
-A small, functional MERN-stack radio application.
+Version 0.01
 
-## Tech Stack
+A simple browser-based web app for listening to radio streams.
 
-- MongoDB
-- Express.js
-- React.js
-- Node.js
+## Run
 
-## Project Goals
+Open `index.html` directly in a browser, or serve the project locally:
 
-- Solve a practical problem through a simple radio experience.
-- Define clear core features and user workflows.
-- Provide a functional React frontend.
-- Build a Node.js and Express backend API.
-- Store application data in MongoDB.
-- Include input validation, error handling, and useful API responses.
-- Keep the application easy to use and maintain.
+```sh
+python3 -m http.server 8000
+```
 
-## Development
+Then visit `http://localhost:8000`.
 
-The project will use a structured and maintainable architecture, clean coding conventions, and appropriate testing for major workflows and database operations.
+## Included stations
 
-Known limitations and test coverage should be documented as the application is implemented.
+- SomaFM Groove Salad
+- SomaFM Drone Zone
+- SomaFM DEF CON
+
+This version uses HTML's native `<audio>` controls and does not require any dependencies.
