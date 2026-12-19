@@ -29,6 +29,14 @@ function makeId() {
   return `${Date.now()}-${Math.random().toString(36).slice(2)}`;
 }
 
+function artworkSearchTitle(filename) {
+  const title = filename
+    .replace(/\.[^./\\]+$/, "")
+    .replace(/^\s*\d{1,3}[\s._-]+/, "")
+    .trim();
+  return title || filename;
+}
+
 function formatDuration(seconds) {
   const totalSeconds = Math.max(0, Math.floor(seconds || 0));
   const hours = Math.floor(totalSeconds / 3600);
@@ -114,7 +122,7 @@ function isValidQueueEntry(entry) {
   if (entry.type === "station") {
     return typeof entry.stationId === "string";
   }
-  return entry.type === "song" &&
+  return (entry.type === "song" || entry.type === "track") &&
     typeof entry.trackId === "string" &&
     typeof entry.title === "string";
 }
@@ -161,11 +169,44 @@ function PlayerPage() {
   const listeningTotalRef = useRef(listeningMs);
   const listeningSegmentStartRef = useRef(null);
   const sessionRef = useRef(null);
+  const artworkLookupsRef = useRef(new Set());
+  const artworkQueueRef = useRef(Promise.resolve());
   const stationsById = useMemo(() => new Map(stations.map((station) => [station.id, station])), [stations]);
 
   const showStatus = useCallback((message, error = false) => {
     setStatus({ message, error });
   }, []);
+
+  const lookupSongArtwork = useCallback((entry) => {
+    if (artworkLookupsRef.current.has(entry.id)) return;
+    artworkLookupsRef.current.add(entry.id);
+    setQueue((items) => items.map((item) => (
+      item.id === entry.id ? { ...item, artworkStatus: "searching" } : item
+    )));
+
+    const title = artworkSearchTitle(entry.title);
+    artworkQueueRef.current = artworkQueueRef.current.then(async () => {
+      try {
+        const artwork = await requestJson(`/api/music-artwork?title=${encodeURIComponent(title)}`);
+        setQueue((items) => items.map((item) => (
+          item.id === entry.id
+            ? {
+              ...item,
+              artworkUrl: artwork.artworkUrl,
+              artworkTitle: artwork.trackTitle,
+              artworkArtist: artwork.artistName,
+              artworkStatus: artwork.artworkUrl ? "found" : "not-found",
+            }
+            : item
+        )));
+      } catch (error) {
+        setQueue((items) => items.map((item) => (
+          item.id === entry.id ? { ...item, artworkStatus: "unavailable" } : item
+        )));
+        showStatus(`Cover art lookup failed for ${entry.title}: ${error.message}`, true);
+      }
+    });
+  }, [showStatus]);
 
   useEffect(() => {
     let active = true;
@@ -190,7 +231,9 @@ function PlayerPage() {
       if (!Array.isArray(saved)) {
         throw new Error("Saved queue is not a list.");
       }
-      setQueue(saved.filter(isValidQueueEntry));
+      setQueue(saved.filter(isValidQueueEntry).map((entry) => (
+        entry.type === "track" ? { ...entry, type: "song" } : entry
+      )));
     } catch {
       showStatus("The saved queue could not be read. You can start a new one.", true);
     }
@@ -205,6 +248,30 @@ function PlayerPage() {
       showStatus("Queue changes could not be saved in this browser.", true);
     }
   }, [queue, queueReady, showStatus]);
+
+  useEffect(() => {
+    if (stations.length === 0) return;
+    setQueue((items) => {
+      let changed = false;
+      const migrated = items.map((entry) => {
+        if (entry.type !== "station" || stationsById.has(entry.stationId)) return entry;
+        const station = stations.find((item) => item.slug === entry.stationId);
+        if (!station) return entry;
+        changed = true;
+        return { ...entry, stationId: station.id };
+      });
+      return changed ? migrated : items;
+    });
+  }, [stations, stationsById]);
+
+  useEffect(() => {
+    if (!queueReady) return;
+    queue.forEach((entry) => {
+      if (entry.type === "song" && !entry.artworkStatus) {
+        lookupSongArtwork(entry);
+      }
+    });
+  }, [lookupSongArtwork, queue, queueReady]);
 
   const elapsedForSession = useCallback((session) => {
     return session.totalMs + (
@@ -642,7 +709,7 @@ function PlayerPage() {
               void addAudioFiles(files);
             }}
           />
-          <p className="format-note">FLAC playback depends on your browser.</p>
+          <p className="format-note">FLAC playback depends on your browser. Song titles are searched with Apple’s iTunes API for cover art; audio files stay local.</p>
         </section>
 
         <section className="queue-panel" aria-labelledby="queue-heading">
@@ -684,11 +751,23 @@ function PlayerPage() {
       </div>
 
       <section className="player-panel" aria-label="Audio player">
+        <NowPlayingArtwork
+          key={`${currentEntry?.id || "empty"}:${currentEntry?.artworkUrl || ""}`}
+          entry={currentEntry}
+        />
         <div className="now-playing">
           <span className="section-kicker">Now playing</span>
           <strong>{currentEntry ? getEntryTitle(currentEntry) : "Nothing playing"}</strong>
           <span className="current-subtitle">
-            {currentEntry?.type === "song" ? "Local audio" : currentStation ? `${currentStation.provider} · Live radio` : "Choose something from your queue."}
+            {currentEntry?.type === "song"
+              ? currentEntry.artworkArtist
+                ? `${currentEntry.artworkArtist} · Local audio`
+                : currentEntry.artworkStatus === "searching"
+                  ? "Searching iTunes for cover art…"
+                  : "Local audio"
+              : currentStation
+                ? `${currentStation.provider} · Live radio`
+                : "Choose something from your queue."}
           </span>
         </div>
         <div className="player-controls">
@@ -854,6 +933,44 @@ function StatsList({ title, kicker, entries, renderTitle }) {
         </ol>
       )}
     </section>
+  );
+}
+
+function NowPlayingArtwork({ entry }) {
+  const [failed, setFailed] = useState(false);
+  if (entry?.type === "song" && entry.artworkUrl && !failed) {
+    return (
+      <img
+        className="now-playing-artwork"
+        src={entry.artworkUrl}
+        alt={`Cover art for ${entry.artworkTitle || entry.title}`}
+        loading="lazy"
+        referrerPolicy="no-referrer"
+        onError={() => setFailed(true)}
+      />
+    );
+  }
+
+  let note = "Local audio";
+  if (failed) {
+    note = "Cover image unavailable";
+  } else if (!entry) {
+    note = "Nothing playing";
+  } else if (entry.type === "station") {
+    note = "Live radio";
+  } else if (entry.artworkStatus === "searching") {
+    note = "Finding cover art";
+  } else if (entry.artworkStatus === "not-found") {
+    note = "No cover found";
+  } else if (entry.artworkStatus === "unavailable") {
+    note = "Artwork unavailable";
+  }
+
+  return (
+    <div className="artwork-placeholder" aria-label={note}>
+      <strong aria-hidden="true">♫</strong>
+      <span>{note}</span>
+    </div>
   );
 }
 

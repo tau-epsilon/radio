@@ -13,6 +13,15 @@ const asyncRoute = (handler) => (req, res, next) => {
   Promise.resolve(handler(req, res, next)).catch(next);
 };
 
+function normalizeMusicText(value) {
+  return value
+    .normalize("NFKD")
+    .toLowerCase()
+    .replace(/\p{Diacritic}/gu, "")
+    .replace(/[^\p{L}\p{N}]+/gu, " ")
+    .trim();
+}
+
 app.use(express.json({ limit: "32kb" }));
 
 app.get("/api/health", (req, res) => {
@@ -94,6 +103,76 @@ app.post("/api/stations", asyncRoute(async (req, res) => {
     }
     throw error;
   }
+}));
+
+app.get("/api/music-artwork", asyncRoute(async (req, res) => {
+  const title = typeof req.query.title === "string" ? req.query.title.trim() : "";
+  if (!title || title.length > 200) {
+    return res.status(400).json({ error: "Provide a song title up to 200 characters long." });
+  }
+
+  const searchUrl = new URL("https://itunes.apple.com/search");
+  searchUrl.searchParams.set("term", title);
+  searchUrl.searchParams.set("entity", "song");
+  searchUrl.searchParams.set("limit", "5");
+
+  let response;
+  try {
+    response = await fetch(searchUrl, { signal: AbortSignal.timeout(6000) });
+  } catch (error) {
+    console.error("iTunes artwork lookup request failed.", error);
+    return res.status(502).json({ error: "The music artwork service is unavailable." });
+  }
+  if (!response.ok) {
+    console.error(`iTunes artwork lookup returned HTTP ${response.status}.`);
+    return res.status(502).json({ error: "The music artwork service returned an error." });
+  }
+
+  let data;
+  try {
+    data = await response.json();
+  } catch (error) {
+    console.error("iTunes artwork lookup returned invalid JSON.", error);
+    return res.status(502).json({ error: "The music artwork service returned an invalid response." });
+  }
+  if (!Array.isArray(data.results)) {
+    return res.status(502).json({ error: "The music artwork service returned an unexpected response." });
+  }
+
+  const results = data.results.filter((item) => {
+    if (!item || typeof item !== "object" || typeof item.artworkUrl100 !== "string") return false;
+    try {
+      const artworkUrl = new URL(item.artworkUrl100);
+      return typeof item.trackName === "string" &&
+        artworkUrl.protocol === "https:" &&
+        (artworkUrl.hostname === "mzstatic.com" || artworkUrl.hostname.endsWith(".mzstatic.com"));
+    } catch {
+      return false;
+    }
+  });
+  const normalizedTitle = normalizeMusicText(title);
+  const exactMatch = results.find((item) => normalizeMusicText(item.trackName) === normalizedTitle);
+  const titleWords = new Set(normalizedTitle.split(/\s+/).filter(Boolean));
+  const similarMatch = results
+    .map((item) => {
+      const candidateWords = new Set(
+        normalizeMusicText(`${item.trackName} ${item.artistName || ""}`).split(/\s+/).filter(Boolean),
+      );
+      const matchingWords = [...titleWords].filter((word) => candidateWords.has(word)).length;
+      return { item, score: titleWords.size === 0 ? 0 : matchingWords / titleWords.size };
+    })
+    .filter((candidate) => candidate.score >= 0.5)
+    .sort((left, right) => right.score - left.score)[0]?.item;
+  const result = exactMatch || similarMatch;
+  if (!result) {
+    return res.json({ trackTitle: null, artistName: null, artworkUrl: null });
+  }
+
+  res.json({
+    trackTitle: typeof result.trackName === "string" ? result.trackName : null,
+    artistName: typeof result.artistName === "string" ? result.artistName : null,
+    artworkUrl: result.artworkUrl100,
+  });
 }));
 
 app.post("/api/listening-sessions", asyncRoute(async (req, res) => {

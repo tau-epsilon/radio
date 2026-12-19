@@ -28,6 +28,7 @@ The backend seeds Groove Salad, Drone Zone, and DEF CON into MongoDB the first t
 - Add custom HTTPS radio stations, saved in MongoDB and shared by users of this app.
 - Queue, reorder, and remove radio stations and local songs.
 - Listen to MP3, OGG, and FLAC files stored locally in the browser; browser support for FLAC varies.
+- Search added song titles with Apple’s iTunes Search API and show matching cover art in the player.
 - Track active listening time in the player and save listening sessions to MongoDB.
 - View total listening time, station and song breakdowns, and recent activity at [`/stats`](http://localhost:5173/stats).
 
@@ -40,4 +41,4 @@ The backend seeds Groove Salad, Drone Zone, and DEF CON into MongoDB the first t
 - **Custom station input:** User-entered stream URLs and names needed validation before saving. The API now requires HTTPS, validates field lengths, and rejects duplicate station names.
 - **Audio format support:** FLAC playback depends on the browser and operating system, so the interface notes this limitation while still allowing MP3, OGG, and FLAC files to be selected.
 
-Local audio files are never uploaded. Radio streams require an internet connection.
+Audio files are never uploaded. Song titles are sent to Apple’s iTunes Search API for cover-art lookup; radio streams also require an internet connection.
