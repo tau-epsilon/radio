@@ -20,4 +20,4 @@ Then visit `http://localhost:8000`.
 - SomaFM Drone Zone
 - SomaFM DEF CON
 
-This version uses HTML's native `<audio>` controls and does not require any dependencies.
+This version uses responsive CSS and HTML's native `<audio>` controls. It has no build step or package dependencies.

@@ -4,35 +4,58 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Radio App 0.01</title>
+    <link rel="stylesheet" href="styles.css">
   </head>
   <body>
-    <main>
-      <h1>Radio App</h1>
-      <p>Choose a station and use the browser audio controls to listen.</p>
+    <main class="player">
+      <header class="hero">
+        <p class="eyebrow">Radio App <span>·</span> Version 0.01</p>
+        <h1>Find your frequency.</h1>
+        <p class="intro">A little space for the sounds you want to hear. Pick a station and press play.</p>
+      </header>
 
-      <section>
-        <h2>SomaFM Groove Salad</h2>
+      <section class="stations" aria-label="Radio stations">
+        <article class="station-card">
+        <div class="station-top">
+          <span class="station-number">01</span>
+          <span class="stream-label"><span class="stream-dot"></span>Live stream</span>
+        </div>
+        <h2>Groove Salad</h2>
+        <p class="station-description">SomaFM <span>·</span> Ambient and downtempo</p>
         <audio controls preload="none">
           <source src="https://ice1.somafm.com/groovesalad-128-mp3" type="audio/mpeg">
           Your browser does not support HTML audio.
         </audio>
-      </section>
+        </article>
 
-      <section>
-        <h2>SomaFM Drone Zone</h2>
+        <article class="station-card">
+        <div class="station-top">
+          <span class="station-number">02</span>
+          <span class="stream-label"><span class="stream-dot"></span>Live stream</span>
+        </div>
+        <h2>Drone Zone</h2>
+        <p class="station-description">SomaFM <span>·</span> Atmospheric textures</p>
         <audio controls preload="none">
           <source src="https://ice1.somafm.com/dronezone-128-mp3" type="audio/mpeg">
           Your browser does not support HTML audio.
         </audio>
-      </section>
+        </article>
 
-      <section>
-        <h2>SomaFM DEF CON</h2>
+        <article class="station-card">
+        <div class="station-top">
+          <span class="station-number">03</span>
+          <span class="stream-label"><span class="stream-dot"></span>Live stream</span>
+        </div>
+        <h2>DEF CON</h2>
+        <p class="station-description">SomaFM <span>·</span> Electronic underground</p>
         <audio controls preload="none">
           <source src="https://ice1.somafm.com/defcon-128-mp3" type="audio/mpeg">
           Your browser does not support HTML audio.
         </audio>
+        </article>
       </section>
+
+      <footer>Streaming directly from SomaFM · Use one player at a time for the best experience</footer>
     </main>
   </body>
 </html>
