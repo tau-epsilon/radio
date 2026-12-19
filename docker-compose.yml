@@ -11,7 +11,7 @@ services:
     ports:
       - "127.0.0.1:3001:3001"
   mongo:
-    image: mongo:7
+    image: docker.io/library/mongo:7
     restart: unless-stopped
     ports:
       - "127.0.0.1:27017:27017"
