@@ -31,4 +31,13 @@ The backend seeds Groove Salad, Drone Zone, and DEF CON into MongoDB the first t
 - Track active listening time in the player and save listening sessions to MongoDB.
 - View total listening time, station and song breakdowns, and recent activity at [`/stats`](http://localhost:5173/stats).
 
+## Problems Faced During Creation
+
+- **v0.01 stream prototype:** The initial Nightride stream URL returned 404 when tested with a GET request. It was replaced with the SomaFM DEF CON stream and verified before release.
+- **MERN database setup:** MongoDB was not installed in the development environment and no connection URI was configured. A Docker Compose MongoDB service was added, bound to localhost, and the backend seeds the starter stations after connecting.
+- **Dependency security:** The first dependency audit reported critical MongoDB driver advisories through Mongoose. Mongoose was upgraded, and the full `npm audit` then reported no vulnerabilities.
+- **React runtime:** The production bundle built, but the development page rendered blank because Vite's JSX transform expected a `React` import in the component module. Adding the import fixed rendering on both the player and `/stats` pages.
+- **Custom station input:** User-entered stream URLs and names needed validation before saving. The API now requires HTTPS, validates field lengths, and rejects duplicate station names.
+- **Audio format support:** FLAC playback depends on the browser and operating system, so the interface notes this limitation while still allowing MP3, OGG, and FLAC files to be selected.
+
 Local audio files are never uploaded. Radio streams require an internet connection.
