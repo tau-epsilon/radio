@@ -82,11 +82,18 @@ async function provisionAdmin() {
   const email = process.env.ADMIN_EMAIL?.trim().toLowerCase();
   const password = process.env.ADMIN_PASSWORD;
   if (!email && !password) return;
-  if (!email || !password) {
-    throw new Error("Set both ADMIN_EMAIL and ADMIN_PASSWORD to provision the administrator account.");
+  if (!email) {
+    throw new Error("Set ADMIN_EMAIL to provision the administrator account.");
   }
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || password.length < 12 || password.length > 128) {
-    throw new Error("ADMIN_EMAIL must be valid and ADMIN_PASSWORD must be 12–128 characters long.");
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    throw new Error("ADMIN_EMAIL must be a valid email address.");
+  }
+  if (!password) {
+    console.warn("ADMIN_PASSWORD is unset. No administrator was provisioned; set it to enable account approvals.");
+    return;
+  }
+  if (password.length < 12 || password.length > 128) {
+    throw new Error("ADMIN_PASSWORD must be 12–128 characters long.");
   }
 
   const existing = await Account.findOne({ email }).select("role status");

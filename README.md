@@ -28,6 +28,8 @@ Accounts are created through the app and require administrator approval before s
 
 Set `ADMIN_EMAIL` and `ADMIN_PASSWORD` in `.env` before first startup to create the initial administrator. Use a valid email address and a password of 12–128 characters. The administrator can review and approve registration requests in the account panel. The bootstrap settings only create the administrator if that email is not already registered; they do not reset an existing password.
 
+If `ADMIN_EMAIL` is set without `ADMIN_PASSWORD`, the server starts but logs a warning and does not create an administrator; registrations cannot be approved until both settings are configured.
+
 For the Compose deployment, set `ADMIN_EMAIL` and `ADMIN_PASSWORD` in the environment (or Compose `.env` file) before starting the app.
 
 ## Run the whole app with Podman
